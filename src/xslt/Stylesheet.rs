@@ -1,4 +1,5 @@
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -44,7 +45,14 @@ of packages for xsl:use-package. Nothing is read from files or the network.
 >>> str(sheet.transform(exi.dom.parseString('<b/>')))
 '<?xml version="1.0" encoding="UTF-8"?><i/>'
 
-base_uri is what relative URIs start from. static_params is a dict of values
+base_uri is what relative URIs start from:
+
+>>> sheet = exi.xslt.Stylesheet(main, {'http://example.com/lib.xsl': lib},
+...                             base_uri='http://example.com/main.xsl')
+>>> str(sheet.transform(exi.dom.parseString('<b/>')))
+'<?xml version="1.0" encoding="UTF-8"?><i/>'
+
+static_params is a dict of values
 for the parameters that have static="yes".
 "#;
 
@@ -93,6 +101,7 @@ fn stylesheet(source: &ExiPyVal) -> PyResult<DomNodeHandle> {
 /// |---|---|
 /// | `href` below the base URI, when that is a relative path | `lib.xsl` from `shared/main.xsl` |
 /// | `href` as it is written | anything else, such as an absolute URI |
+/// | `href` joined to the base URI | `lib.xsl` from `http://example.com/main.xsl` |
 struct Modules<'a> {
     paths: MemoryResolver<'a, 'static>,
     docs: Vec<(&'a str, &'a Document<'static>)>,
@@ -105,8 +114,9 @@ impl ModuleResolver<'static> for Modules<'_> {
         base: Option<&str>,
     ) -> exege::Result<ResolvedModule<'a, 'static>> {
         self.paths.resolve(href, base).or_else(|e| {
-            let found = self.docs.iter().find(|(name, _)| *name == href);
-            found
+            let find = |uri: &str| self.docs.iter().find(|(n, _)| *n == uri);
+            find(href)
+                .or_else(|| find(&join(base?, href)?))
                 .map(|&(uri, document)| ResolvedModule { uri, document })
                 .ok_or(e)
         })
@@ -124,6 +134,32 @@ impl ModuleResolver<'static> for Modules<'_> {
             .map(|&(uri, document)| ResolvedModule { uri, document })
             .collect()
     }
+}
+
+/// A relative path joined to an absolute URI (RFC 3986 §5.2), or `None`
+/// if either is something else.
+fn join(base: &str, href: &str) -> Option<String> {
+    let (scheme, rest) = base.split_once("://")?;
+    let is_path = |c: char| !matches!(c, ':' | '?' | '#');
+    if href.starts_with("//") || !href.chars().all(is_path) {
+        return None;
+    }
+    let rest = rest.split(['?', '#']).next()?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let mut segments: Vec<&str> = path.split('/').collect();
+    segments.pop();
+    if href.starts_with('/') {
+        segments.clear();
+    }
+    let href = href.strip_prefix('/').unwrap_or(href);
+    for segment in href.split('/') {
+        match segment {
+            "." => {}
+            ".." => drop(segments.pop()),
+            _ => segments.push(segment),
+        }
+    }
+    Some(format!("{scheme}://{host}/{}", segments.join("/")))
 }
 
 fn new(

@@ -42,3 +42,19 @@ with CPython 3.11 or later, Python development headers, a C compiler and
 Cargo.
 
 To test it, install `pytest` and run `python -m pytest tests/python`.
+
+`tests/qt4` runs the QT4CG suites for XPath, XQuery and XSLT 4.0 through
+Python, about 82,000 cases in three to four minutes:
+
+```sh
+git clone --depth 1 https://github.com/qt4cg/qt4tests target/qt4tests
+git clone --depth 1 https://github.com/qt4cg/xslt40-test target/xslt40-test
+python -m pip install pytest-xdist
+python -m pytest -n 6 tests/qt4
+python -m pytest tests/qt4 -k "xpath and fn-abs"
+```
+
+`tests/qt4/known` lists the cases that are expected to fail, most of them
+because `exege` does not have the feature yet. Any other failure is an
+error, and so is a listed case that now passes. After an update of `exege`
+or the suites, rewrite the lists with `python tests/qt4/run.py --update`.

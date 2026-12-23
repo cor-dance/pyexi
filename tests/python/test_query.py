@@ -421,6 +421,22 @@ def test_stylesheet_modules():
         sheet('<xsl:import href="missing.xsl"/>')
 
 
+@pytest.mark.parametrize("href, uri", [
+    ("b.xsl", "http://x/lib/b.xsl"),
+    ("./c/b.xsl", "http://x/lib/c/b.xsl"),
+    ("../b.xsl", "http://x/b.xsl"),
+    ("../../../b.xsl", "http://x/b.xsl"),
+    ("/b.xsl", "http://x/b.xsl"),
+    ("http://y/b.xsl", "http://y/b.xsl"),
+])
+def test_module_uris_are_relative_to_the_base(href, uri):
+    module = f"""<xsl:stylesheet {XSL}>
+        <xsl:template match="/"><ok/></xsl:template></xsl:stylesheet>"""
+    s = sheet(f'<xsl:import href="{href}"/>', modules={uri: module},
+              base_uri="http://x/lib/a.xsl?q#f")
+    assert s.transform(dom.parseString("<a/>")).document.toxml() == "<ok/>"
+
+
 def test_static_params_and_documents():
     s = sheet(
         """<xsl:param name="debug" static="yes" select="false()"/>
