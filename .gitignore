@@ -1,0 +1,7 @@
+.claude
+/target
+/build/
+/dist/
+/*.egg-info/
+/exi*.so
+__pycache__/

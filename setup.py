@@ -12,7 +12,7 @@ from setuptools.command.build_ext import build_ext
 class BuildExtension(build_ext):
     def build_extension(self, ext):
         command = [
-            "cargo", "rustc", "--locked", "--release", "--features", "python",
+            "cargo", "rustc", "--locked", "--release",
             "--target-dir", str(Path(self.build_temp).resolve() / "cargo"),
             "--lib", "--crate-type", "staticlib",
             "--message-format=json-render-diagnostics",
@@ -23,7 +23,7 @@ class BuildExtension(build_ext):
             artifact = json.loads(line)
             if artifact["reason"] != "compiler-artifact":
                 continue
-            if artifact["target"]["name"] == "exi":
+            if artifact["target"]["name"] == "pyexi":
                 ext.extra_objects = [
                     path for path in artifact["filenames"]
                     if Path(path).suffix in (".a", ".lib")
