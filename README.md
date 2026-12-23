@@ -34,6 +34,8 @@ parser.close()
 `toexi()` and `EXIGenerator` leave out comments, processing instructions,
 the doctype and prefixes unless `preserve` names them.
 
+[docs/guide.md](docs/guide.md) shows how to do common tasks.
+
 Queries and stylesheets read no files and open no URLs. Pass what `doc()`
 or `xsl:import` may load as `documents` or `modules`.
 

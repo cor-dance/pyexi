@@ -2,3 +2,4 @@ include Cargo.toml Cargo.lock
 recursive-include src *.rs
 recursive-include python *.h *.c
 recursive-include tests/python *.py
+include docs/guide.md
