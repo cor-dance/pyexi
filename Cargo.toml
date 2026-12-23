@@ -1,0 +1,130 @@
+[package]
+name = "exi"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.87"
+license = "MIT OR Apache-2.0"
+description = "W3C EXI 1.0 (libexi)"
+repository = "https://github.com/arcriley/exi"
+# What the library needs to build and document itself. The tests,
+# fixtures, benchmarks, fuzz targets and Python packaging stay in the
+# repository.
+include = [
+    "/src/**",
+    "/include/**",
+    "/schemas/exig-1.xsd",
+    "/schemas/xhtml5-1.exig",
+    "/schemas/xhtml5-1.xsd",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/EXIG.md",
+    "/LICENSE-APACHE",
+    "/LICENSE-MIT",
+]
+
+[lib]
+crate-type = ["rlib"]
+bench = false
+
+[dependencies]
+hashbrown = { version = "0.17.1", default-features = false, features = ["equivalent"] }
+rustc-hash = { version = "2", default-features = false }
+sha2 = { version = "0.10", optional = true, default-features = false }
+markup5ever = { version = "0.40", optional = true }
+html5ever = { version = "0.40", optional = true }
+markup5ever_rcdom = { version = "0.40.1", optional = true }
+flate2 = { version = "1.1", optional = true, default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+lz4_flex = "0.11"
+zstd = { version = "0.13", features = ["zdict_builder"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+html5ever = "0.40"
+markup5ever_rcdom = "0.40.1"
+
+[features]
+default = ["std", "xml", "bit-packed", "compression", "exig", "header-options"]
+std = []
+# Select a smaller header codec for devices with out-of-band options.
+bare-header-only = []
+# Keep options documents when combined with bare-header-only.
+header-options = []
+# Load and save .exig files, and generate Rust from them at build time.
+exig = ["dep:sha2", "header-options"]
+# XML 1.0 text reader and writer (exi::xml).
+xml = []
+# The XML Schema compiler (exi::xsd): XSD documents to grammars. Reads XSD with the XML reader.
+xsd = ["xml"]
+# Layer 2: the document tree, after libxml2 (exi::dom), and with xml, schemas learned from
+# example documents (exi::dom::learn).
+dom = []
+# CPython SAX and DOM extension (built by setuptools).
+python = ["std", "dom", "xml", "xsd", "exig", "bit-packed"]
+# HTML pages as EXI (exi::html): events from any markup5ever tree, and HTML text out.
+html = ["std", "xml", "dep:markup5ever"]
+# HTML text in, parsed as browsers do.
+html5ever = ["html", "dep:html5ever", "dep:markup5ever_rcdom"]
+# The XHTML5 profile grammars (exi::html::profile).
+xhtml5 = ["html", "exig"]
+# The C ABI (exi::capi). Needs std to catch panics at every export, and xml for EXI_FORMAT_XML.
+capi = ["std", "xml", "dom", "exig"]
+# Bit-packed bodies, the default alignment. Headers are always read and written bit-packed.
+bit-packed = []
+# Pre-compression and compression: blocks, channels, and DEFLATE through flate2 (which needs std).
+compression = ["std", "dep:flate2"]
+
+[[bin]]
+# The command-line tool. Commands that need xsd or dom say so when those are off.
+name = "exi"
+path = "src/cli/main.rs"
+required-features = ["std", "xml", "exig"]
+doc = false
+bench = false
+
+[[bench]]
+# cargo bench --bench throughput --features dom,xsd (a std-only harness: no downloads needed)
+name = "throughput"
+harness = false
+required-features = ["dom", "xsd"]
+
+[[bench]]
+# cargo bench --bench codecs --features dom,xhtml5,html5ever: EXI codings, LZ4 and zstd
+# over XMPP stanzas and documents; CSV files for charts in target/bench.
+name = "codecs"
+harness = false
+required-features = ["dom", "xhtml5", "html5ever"]
+
+[[bench]]
+name = "device"
+harness = false
+required-features = ["std", "bit-packed", "exig"]
+
+[[bench]]
+name = "xhtml5"
+harness = false
+required-features = ["xhtml5", "html5ever"]
+
+[[bench]]
+# cargo bench --bench xml --features dom: XML text -> DOM speed and heap vs libxml2
+name = "xml"
+harness = false
+required-features = ["std", "xml", "dom"]
+
+[[bench]]
+# cargo bench --bench esp32c6: build, flash, and benchmark XIAO ESP32-C6 on /dev/ttyACM0
+name = "esp32c6"
+harness = false
+required-features = ["std"]
+
+[[bench]]
+# cargo bench --bench sax: Layer 1 XML events vs expat and libxml2 SAX2
+name = "sax"
+harness = false
+required-features = ["std", "xml"]
+
+# For libexi.so, the exi command and the Python module: about 8 % faster
+# in benches/throughput.rs, up to 19 % for decode-all. A Rust program
+# that depends on exi sets its own profile.
+[profile.release]
+codegen-units = 1
+lto = "fat"

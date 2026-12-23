@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyexi"
+dynamic = ["version"]
+description = "XML and EXI access"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "PSF-2.0"
+license-files = ["LICENSE-PYTHON"]
+authors = [{name = "Arc Riley"}]
