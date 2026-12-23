@@ -9,5 +9,9 @@ description = "XML and EXI access"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "PSF-2.0"
-license-files = ["LICENSE-PYTHON"]
+license-files = ["LICENSE-PYTHON", "LICENSE-CRATES"]
 authors = [{name = "Arc Riley"}]
+
+[project.urls]
+Repository = "https://github.com/cor-dance/pyexi"
+Issues = "https://github.com/cor-dance/pyexi/issues"

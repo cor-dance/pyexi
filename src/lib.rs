@@ -25,7 +25,7 @@ static VERSION: &CStr = cstr(concat!(env!("CARGO_PKG_VERSION"), "\0"));
 
 static DOC: &CStr = c"XML and EXI: SAX, DOM, XPath, XQuery and XSLT.";
 static CREDITS: &CStr =
-    c"Copyright (C) 2010-2026 Arc Riley. Licensed under MIT OR Apache-2.0.";
+    c"Copyright (C) 2010-2026 Arc Riley. Licensed under PSF-2.0.";
 
 /// Returns a null-terminated pointer to the static exi version string.
 #[unsafe(no_mangle)]
