@@ -1,3 +1,4 @@
+use core::cell::Cell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 
@@ -5,7 +6,7 @@ use crate::call::free;
 use crate::ffi::{ExiPyMethodDef, ExiPyTypeDef};
 use crate::value::{ExiPyVal, PyError, PyResult};
 
-use super::XMLReader::{self, XMLReaderState};
+use super::XMLReader::{self, Setting, XMLReaderState};
 use super::host::{HostRef, notify};
 
 static DOC: &CStr = c"XMLFilterBase(parent=None)
@@ -59,27 +60,27 @@ Parse a document through the parent XMLReader.
 #[repr(C)]
 struct FilterRepr {
     reader: XMLReaderState,
-    parent: Option<HostRef>,
+    parent: Setting<Option<HostRef>>,
     /// The Python object, borrowed: it owns this state.
-    self_ptr: *mut c_void,
+    self_ptr: Cell<*mut c_void>,
 }
 
 fn new([parent]: &[ExiPyVal; 1]) -> ExiPyVal {
     let filter = FilterRepr {
         reader: XMLReaderState::default(),
-        parent: HostRef::from_val(parent),
-        self_ptr: ptr::null_mut(),
+        parent: Setting::new(HostRef::from_val(parent)),
+        self_ptr: Cell::new(ptr::null_mut()),
     };
     ExiPyVal::object(filter, &TYPE_DEF)
 }
 
 fn parse(filter: &FilterRepr, [source]: &[ExiPyVal; 1]) -> PyResult<()> {
-    let Some(parent) = &filter.parent else {
+    let Some(parent) = &filter.parent.get() else {
         let msg = c"XMLFilterBase has no parent XMLReader";
         return Err(PyError::runtime(msg));
     };
-    if !filter.self_ptr.is_null() {
-        let this = ExiPyVal::pyobj(filter.self_ptr, false);
+    if !filter.self_ptr.get().is_null() {
+        let this = ExiPyVal::pyobj(filter.self_ptr.get(), false);
         for method in [
             c"setContentHandler",
             c"setErrorHandler",
@@ -98,8 +99,8 @@ fn forward<const N: usize>(
     method: &CStr,
     args: &[ExiPyVal; N],
 ) -> PyResult<()> {
-    match &filter.reader.content_handler {
-        Some(handler) => notify(handler, method, args),
+    match filter.reader.content_handler.get() {
+        Some(handler) => notify(&handler, method, args),
         None => Ok(()),
     }
 }
@@ -107,9 +108,9 @@ fn forward<const N: usize>(
 const COUNT: &CStr = c"wrong argument count";
 
 static METHODS: &[ExiPyMethodDef] = methods! {
-    "getParent"(0) => |f: &FilterRepr, _| f.parent.clone(), GET_PARENT_DOC;
-    "setParent"(1) => |f: &mut FilterRepr, [parent]| {
-        f.parent = HostRef::from_val(parent)
+    "getParent"(0) => |f: &FilterRepr, _| f.parent.get(), GET_PARENT_DOC;
+    "setParent"(1) => |f: &FilterRepr, [parent]| {
+        f.parent.set(HostRef::from_val(parent))
     }, SET_PARENT_DOC;
     "parse"(1) => parse, PARSE_DOC;
     "setDocumentLocator"(1, COUNT) => |f, args| {
@@ -158,9 +159,9 @@ pub static TYPE_DEF: ExiPyTypeDef = ExiPyTypeDef {
     new_fn: constructor!("XMLFilterBase"["parent"] => new),
     new_kw_names: keywords!("parent"),
     free_fn: Some(free::<FilterRepr>),
-    init_fn: Some(method!("XMLFilterBase"["self"] => |f: &mut FilterRepr,
+    init_fn: Some(method!("XMLFilterBase"["self"] => |f: &FilterRepr,
                                                      [this]| {
-        f.self_ptr = this.ptr
+        f.self_ptr.set(this.ptr)
     })),
     base_type: &XMLReader::TYPE_DEF,
     methods: METHODS.as_ptr(),

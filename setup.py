@@ -36,8 +36,12 @@ class BuildExtension(build_ext):
 
 
 libraries = ["m", "pthread"] if os.name == "posix" else []
+link_args = []
 if sys.platform.startswith("linux"):
     libraries.extend(["dl", "rt", "util"])
+    # The assembly in the psm crate does not say that it needs no executable
+    # stack, and Linux may refuse to load a module that asks for one.
+    link_args.append("-Wl,-z,noexecstack")
 
 manifest = Path(__file__).with_name("Cargo.toml").read_text("utf-8")
 
@@ -46,7 +50,7 @@ setup(
     packages=[],
     ext_modules=[
         Extension("exi", ["python/cpython.c"], depends=["python/exi_py_ffi.h"],
-                  libraries=libraries),
+                  libraries=libraries, extra_link_args=link_args),
     ],
     cmdclass={"build_ext": BuildExtension},
 )

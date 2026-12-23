@@ -58,6 +58,11 @@ pub enum ExiPyValTag {
     PyObj = 7,
     /// Omitted optional / keyword argument sentinel.
     Unset = 8,
+    /// The text of a `float`, `int` or `decimal.Decimal`, only on
+    /// output.
+    Float = 9,
+    BigInt = 10,
+    Decimal = 11,
 }
 
 /// Uniform C-ABI value passed across the Python/Rust boundary.
@@ -125,6 +130,11 @@ impl ExiPyVal {
             cap: octets.capacity(),
             ..Self::NONE
         }
+    }
+
+    /// The number that `text` spells, of the type `tag` stands for.
+    pub fn number(tag: ExiPyValTag, text: String) -> Self {
+        Self { tag, ..text.into() }
     }
 
     /// Moves `state` into a new Python object of type `type_def`, whose
@@ -277,6 +287,10 @@ impl PyError {
 
     pub const fn type_error(msg: &'static CStr) -> Self {
         Self::new(ExiPyErr::TypeError, msg)
+    }
+
+    pub const fn value_error(msg: &'static CStr) -> Self {
+        Self::new(ExiPyErr::ValueError, msg)
     }
 
     pub const fn runtime(msg: &'static CStr) -> Self {

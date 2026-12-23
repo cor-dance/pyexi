@@ -1,13 +1,14 @@
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::CStr;
 
 use exi::dom::{Document as ExiDocument, NodeId, NodeKind};
-use exi::grammar::GrammarSet;
-use exi::{Coding, Options, Writer, WriterConfig};
+use exi::{Writer, WriterConfig};
 
+use crate::codec::{load_grammar_set, options_args, schema_arg};
 use crate::ffi::{ExiPyMethodDef, ExiPyPropDef, ExiPyTypeDef};
-use crate::value::{ExiPyErr, ExiPyVal, PyError, PyResult};
+use crate::value::{ExiPyVal, PyError, PyResult};
 
 use super::Element::{get_elements_by_tag_name, get_elements_by_tag_name_ns};
 use super::inner::{DomDocInner, DomNodeHandle, make_exi_name};
@@ -154,15 +155,23 @@ Return the first element with an 'id' or 'xml:id' attribute matching elementId, 
 "#;
 
 static TOEXI_DOC: &CStr =
-    c"toexi(schema=None, strict=False, coding='bit-packed')
+    c"toexi(schema=None, strict=False, coding='bit-packed', preserve=())
 
-Serialize this Document to EXI bytes (optionally schema-informed).
+Serialize this Document to EXI bytes.
+
+schema is XSD text or the bytes of an .exig file. coding is 'bit-packed',
+'byte-aligned', 'pre-compression' or 'compression'. EXI leaves out comments,
+processing instructions, the DTD and prefixes unless preserve names them:
+'comments', 'pis', 'dtd', 'prefixes', or 'lexical' for values as written.
 
 >>> import exi.dom
 >>> doc = exi.dom.parseString('<root><x>1</x></root>')
 >>> exi_bytes = doc.toexi()
 >>> exi.dom.parseString(exi_bytes).toxml()
 '<root><x>1</x></root>'
+>>> doc = exi.dom.parseString('<a><!--note--></a>')
+>>> exi.dom.parseString(doc.toexi(preserve=['comments'])).toxml()
+'<a><!--note--></a>'
 ";
 
 const DATA: &CStr = c"data must be str";
@@ -275,40 +284,14 @@ fn get_element_by_id(
     Ok(found.map(|n| h.wrap(n)))
 }
 
-/// Reads a schema argument: `.exig`, or XSD text when it starts with
-/// `<`.
-pub(super) fn load_grammar_set(
-    schema: Option<&[u8]>,
-) -> exi::Result<GrammarSet> {
-    match schema {
-        None => Ok(GrammarSet::schemaless()),
-        Some(xsd) if xsd.trim_ascii_start().starts_with(b"<") => {
-            GrammarSet::from_xsd(xsd)
-        }
-        Some(exig) => GrammarSet::from_exig(exig),
-    }
-}
-
 fn toexi(
     h: &DomNodeHandle,
-    [schema, strict, coding]: &[ExiPyVal; 3],
+    [schema, strict, coding, preserve]: &[ExiPyVal; 4],
 ) -> PyResult {
-    let schema = schema.given().and_then(ExiPyVal::as_bytes);
-    let strict = strict.flag(c"strict must be bool")?;
-    let coding = match coding.as_utf8().unwrap_or("bit-packed") {
-        "bit-packed" | "bit_packed" => Coding::BitPacked,
-        "byte-aligned" | "byte_aligned" => Coding::ByteAligned,
-        _ => {
-            return Err(PyError::new(
-                ExiPyErr::ValueError,
-                c"coding must be 'bit-packed' or 'byte-aligned'",
-            ));
-        }
-    };
-    let set = load_grammar_set(schema)?;
+    let options = options_args([strict, coding, preserve])?;
+    let set = load_grammar_set(schema_arg(schema)?)?;
     let doc = h.tree();
     let grammars = set.attach(doc.strings())?;
-    let options = Options::builder().coding(coding).strict(strict).build()?;
     let config = WriterConfig::new(options, &grammars);
     let mut w = Writer::new(Vec::new(), config)?;
     doc.write(&mut w)?;
@@ -319,6 +302,15 @@ fn doctype(h: &DomNodeHandle) -> Option<ExiPyVal> {
     Node::linked(h, |d, n| {
         d.children(n).find(|&k| d.kind(k) == NodeKind::Doctype)
     })
+}
+
+fn document_uri(h: &DomNodeHandle) -> Option<String> {
+    h.tree().url().map(String::from)
+}
+
+fn set_document_uri(h: &DomNodeHandle, uri: &ExiPyVal) -> PyResult<()> {
+    h.tree_mut().set_url(uri.text(c"documentURI must be str")?);
+    Ok(())
 }
 
 static METHODS: &[ExiPyMethodDef] = methods! {
@@ -334,13 +326,15 @@ static METHODS: &[ExiPyMethodDef] = methods! {
     "getElementsByTagName"(1) => get_elements_by_tag_name, GET_ELEMS_DOC;
     "getElementsByTagNameNS"(2) => get_elements_by_tag_name_ns, GET_ELEMS_NS_DOC;
     "getElementById"(1) => get_element_by_id, GET_BY_ID_DOC;
-    "toexi"["schema", "strict", "coding"] => toexi, TOEXI_DOC;
+    "toexi"["schema", "strict", "coding", "preserve"] => toexi, TOEXI_DOC;
 };
 
 static PROPS: &[ExiPyPropDef] = props! {
     "documentElement" => [|h| Node::linked(h, |d, _| d.root())],
         c"The root Element of the document, or None.";
     "doctype" => [doctype], c"The DocumentType node, or None.";
+    "documentURI" => [document_uri, set_document_uri],
+        c"The URI of the document, or None. XPath's document-uri() is this.";
     "implementation" => [|()| DOMImplementation::implementation()],
         c"The DOMImplementation object for this document.";
 };

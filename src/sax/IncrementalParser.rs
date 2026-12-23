@@ -8,7 +8,7 @@ use super::XMLReader::{self, XMLReaderState};
 
 static DOC: &CStr = c"IncrementalParser(bufsize=65536)
 
-Incremental XML parser that processes chunks fed via feed() and close().
+Incremental XML and EXI parser that processes chunks fed via feed() and close().
 
 >>> import exi.sax
 >>> class H(exi.sax.ContentHandler):
@@ -28,7 +28,7 @@ Incremental XML parser that processes chunks fed via feed() and close().
 
 static FEED_DOC: &CStr = c"feed(data)
 
-Feed a chunk of XML data (str or bytes) to the parser.
+Feed a chunk of XML (str or bytes) or EXI (bytes) to the parser.
 
 >>> import exi.sax
 >>> p = exi.sax.IncrementalParser()
@@ -66,17 +66,17 @@ fn new([bufsize]: &[ExiPyVal; 1]) -> PyResult {
     Ok(ExiPyVal::object(XMLReaderState::default(), &TYPE_DEF))
 }
 
-fn feed(reader: &mut XMLReaderState, [data]: &[ExiPyVal; 1]) -> PyResult<()> {
+fn feed(reader: &XMLReaderState, [data]: &[ExiPyVal; 1]) -> PyResult<()> {
     let Some(bytes) = data.as_bytes() else {
         return Err(PyError::type_error(c"feed() expects str or bytes"));
     };
-    reader.feed_bytes(bytes, false)
+    reader.feed(bytes)
 }
 
 static METHODS: &[ExiPyMethodDef] = methods! {
     "feed"(1) => feed, FEED_DOC;
-    "close"(0) => |r: &mut XMLReaderState, _| r.finish(&[]), CLOSE_DOC;
-    "reset"(0) => |r: &mut XMLReaderState, _| r.reset_engine(), RESET_DOC;
+    "close"(0) => |r: &XMLReaderState, _| r.finish(&[]), CLOSE_DOC;
+    "reset"(0) => |r: &XMLReaderState, _| r.reset(), RESET_DOC;
 };
 
 /// Type descriptor for `exi.sax.IncrementalParser`.

@@ -6,80 +6,147 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::CStr;
-use core::mem::ManuallyDrop;
 
-use exi::grammar::{GrammarSet, Grammars};
-use exi::strings::{GlobalConfig, GlobalStrings};
+use exi::header::{Sniff, sniff};
 use exi::xml::{XmlConfig, XmlReader};
-use exi::{OwnedEvent, OwnedValue, Step, Value};
+use exi::{OwnedEvent, OwnedValue, Reader, ReaderConfig, Step};
 
+use crate::codec::{OwnGrammars, lexical};
 use crate::value::{ExiPyErr, ExiPyVal, PyError, PyResult};
 
 use super::Locator::LocatorState;
 use super::SAXParseException;
 use super::XMLReader::XMLReaderState;
 use super::host::{HostRef, new_exception, notify, raise_obj};
+use super::scope::Scope;
 use super::tag::{
-    PendingStartTag, TagName, attributes, attributes_ns, or_none,
+    PendingStartTag, TagName, XMLNS, attributes, attributes_ns, or_none,
 };
 
-/// An XML reader with the strings and grammars it borrows.
+/// The reader for the input, once its first bytes tell what it is.
+enum Input {
+    Unknown(Vec<u8>),
+    Xml(Box<XmlReader<'static, 4096>>),
+    Exi(Box<Reader<'static, 4096>>),
+}
+
+/// What to do after a call to [`ParserEngine::next`].
+enum Next {
+    Event(OwnedEvent),
+    NeedInput,
+    End,
+}
+
+/// A reader with the strings and grammars it borrows.
 pub(super) struct ParserEngine {
-    strings: *mut GlobalStrings,
-    grammar_set: *mut GrammarSet,
-    grammars: *mut Grammars<'static>,
-    reader: ManuallyDrop<XmlReader<'static, 4096>>,
+    // Before `grammars`, so it drops first.
+    input: Input,
+    grammars: Option<OwnGrammars>,
     pending: Option<PendingStartTag>,
-    /// The prefixes each open element declared.
-    ns_stack: Vec<Vec<String>>,
+    scope: Scope,
+    /// The qualified names of the open elements. EXI does not always
+    /// keep a prefix, so an end tag repeats what the start tag had.
+    open: Vec<String>,
+    /// The input has an error. Nothing more can be read.
+    failed: bool,
 }
 
 impl ParserEngine {
-    fn new() -> Option<Self> {
-        let strings = GlobalStrings::new(GlobalConfig::new()).ok()?;
-        let strings = Box::into_raw(Box::new(strings));
-        let grammar_set = Box::into_raw(Box::new(GrammarSet::schemaless()));
-        let Ok(grammars) = (unsafe { (*grammar_set).attach(&*strings) })
-        else {
-            unsafe {
-                drop(Box::from_raw(grammar_set));
-                drop(Box::from_raw(strings));
-            }
-            return None;
-        };
-        let grammars = Box::into_raw(Box::new(grammars));
-        let config = XmlConfig::new().report_doctype(true);
-        let reader = XmlReader::new(config, unsafe { &*grammars });
-        Some(Self {
-            strings,
-            grammar_set,
-            grammars,
-            reader: ManuallyDrop::new(reader),
+    fn new() -> Self {
+        Self {
+            input: Input::Unknown(Vec::new()),
+            grammars: None,
             pending: None,
-            ns_stack: Vec::new(),
+            scope: Scope::default(),
+            open: Vec::new(),
+            failed: false,
+        }
+    }
+
+    fn is_exi(&self) -> bool {
+        matches!(self.input, Input::Exi(_))
+    }
+
+    /// Takes input until it can tell XML from EXI. Returns the bytes to
+    /// feed, or `None` to wait for more.
+    fn start(
+        &mut self,
+        data: &[u8],
+        eof: bool,
+        schema: Option<&[u8]>,
+    ) -> exi::Result<Option<Vec<u8>>> {
+        let Input::Unknown(head) = &mut self.input else {
+            return Ok(Some(data.into()));
+        };
+        head.extend_from_slice(data);
+        let is_exi = match sniff(head) {
+            Sniff::NeedMoreData if !eof => return Ok(None),
+            Sniff::Exi { .. } => true,
+            _ => false,
+        };
+        let head = core::mem::take(head);
+        // XML text has no types that a schema could change here.
+        let own = OwnGrammars::new(schema.filter(|_| is_exi))?;
+        // SAFETY: `input` drops before `grammars`.
+        let grammars = unsafe { own.get() };
+        self.input = if is_exi {
+            Input::Exi(Box::new(Reader::new(ReaderConfig::new(grammars))?))
+        } else {
+            let config = XmlConfig::new().report_doctype(true);
+            Input::Xml(Box::new(XmlReader::new(config, grammars)))
+        };
+        self.grammars = Some(own);
+        Ok(Some(head))
+    }
+
+    /// Feeds what fits and returns how much that was.
+    fn feed(&mut self, data: &[u8]) -> usize {
+        match &mut self.input {
+            Input::Unknown(_) => 0,
+            Input::Xml(reader) => reader.feed(data),
+            Input::Exi(reader) => reader.feed(data),
+        }
+    }
+
+    fn end_input(&mut self) {
+        match &mut self.input {
+            Input::Unknown(_) => {}
+            Input::Xml(reader) => reader.end_input(),
+            Input::Exi(reader) => reader.end_input(),
+        }
+    }
+
+    fn next(&mut self) -> exi::Result<Next> {
+        let step = match &mut self.input {
+            Input::Unknown(_) => return Ok(Next::NeedInput),
+            Input::Xml(reader) => reader.next()?,
+            Input::Exi(reader) => reader.next()?,
+        };
+        // Owned, because a handler may use this reader.
+        Ok(match step {
+            Step::Event(event, _) => Next::Event(event.to_owned()),
+            Step::NeedInput => Next::NeedInput,
+            Step::End => Next::End,
         })
     }
 }
 
-impl Drop for ParserEngine {
-    fn drop(&mut self) {
-        // Each borrows the next.
-        unsafe {
-            ManuallyDrop::drop(&mut self.reader);
-            drop(Box::from_raw(self.grammars));
-            drop(Box::from_raw(self.grammar_set));
-            drop(Box::from_raw(self.strings));
-        }
+/// Why an event was not delivered.
+enum Failed {
+    /// A value that has no text.
+    Input(exi::Error),
+    Python(PyError),
+}
+
+impl From<exi::Error> for Failed {
+    fn from(e: exi::Error) -> Self {
+        Self::Input(e)
     }
 }
 
-fn lexical(v: &OwnedValue) -> String {
-    match v.as_value() {
-        Value::Str(s) => s.into(),
-        other => {
-            let mut buf = [0u8; 256];
-            other.write_lexical(&mut buf).map_or("".into(), String::from)
-        }
+impl From<PyError> for Failed {
+    fn from(e: PyError) -> Self {
+        Self::Python(e)
     }
 }
 
@@ -96,10 +163,38 @@ fn send<const N: usize>(
     }
 }
 
-impl XMLReaderState {
+/// One call that parses. It owns the document's state, so a handler can
+/// use the parser's settings meanwhile, and nothing else.
+pub(super) struct Run<'a> {
+    reader: &'a XMLReaderState,
+    engine: ParserEngine,
+}
+
+impl Drop for Run<'_> {
+    fn drop(&mut self) {
+        self.reader.running.set(false);
+    }
+}
+
+impl<'a> Run<'a> {
+    pub(super) fn new(reader: &'a XMLReaderState) -> PyResult<Self> {
+        if reader.running.replace(true) {
+            let msg = c"a handler cannot run the parser that called it";
+            return Err(PyError::new(ExiPyErr::SaxError, msg));
+        }
+        let engine = reader.engine.take().unwrap_or_else(ParserEngine::new);
+        Ok(Self { reader, engine })
+    }
+
+    /// Keeps the document for the next call.
+    pub(super) fn keep(mut self) {
+        let engine = core::mem::replace(&mut self.engine, ParserEngine::new());
+        self.reader.engine.set(Some(engine));
+    }
+
     fn locator(&self, line: isize, column: isize) -> ExiPyVal {
         let (public_id, system_id) =
-            (self.public_id.clone(), self.system_id.clone());
+            (self.reader.public_id.get(), self.reader.system_id.get());
         LocatorState { line, column, public_id, system_id }.into_object()
     }
 
@@ -107,40 +202,63 @@ impl XMLReaderState {
     /// handlers.
     pub(super) fn feed_bytes(
         &mut self,
-        mut data: &[u8],
+        data: &[u8],
         eof: bool,
     ) -> PyResult<()> {
-        if self.engine.is_none() {
-            self.engine = ParserEngine::new();
+        let engine = &mut self.engine;
+        if engine.failed {
+            if self.reader.error_handler.get().is_some() {
+                return Ok(());
+            }
+            let msg = c"the parser stopped at an error: call reset()";
+            return Err(PyError::new(ExiPyErr::SaxError, msg));
         }
-        if self.engine.is_none() {
-            let msg = c"failed to allocate parser";
-            return Err(PyError::new(ExiPyErr::MemoryError, msg));
+        let head;
+        let mut data = data;
+        if matches!(engine.input, Input::Unknown(_)) {
+            let schema = self.reader.schema.get();
+            match engine.start(data, eof, schema.as_deref()) {
+                Ok(Some(bytes)) => head = bytes,
+                Ok(None) => return Ok(()),
+                Err(e) => return self.fatal_error(e),
+            }
+            data = &head;
         }
         loop {
-            let engine = self.engine.as_mut().expect("reset in a handler");
+            let engine = &mut self.engine;
             if !data.is_empty() {
-                let n = engine.reader.feed(data);
+                let n = engine.feed(data);
                 data = &data[n..];
             } else if eof {
-                engine.reader.end_input();
+                engine.end_input();
             }
-            // Owned, because a handler may use this reader.
-            let event = match engine.reader.next() {
-                Ok(Step::Event(event, _)) => event.to_owned(),
-                Ok(Step::NeedInput) if data.is_empty() => return Ok(()),
-                Ok(Step::NeedInput) => continue,
-                Ok(Step::End) => return self.flush_pending(),
+            let event = match engine.next() {
+                Ok(Next::Event(event)) => event,
+                Ok(Next::NeedInput) if data.is_empty() && !eof => {
+                    return Ok(());
+                }
+                Ok(Next::NeedInput) => continue,
+                Ok(Next::End) => return self.flush_pending(),
                 Err(e) => return self.fatal_error(e),
             };
-            self.dispatch(event)?;
+            match self.dispatch(event) {
+                Err(Failed::Input(e)) => return self.fatal_error(e),
+                Err(Failed::Python(e)) => return Err(e),
+                Ok(()) => {}
+            }
         }
     }
 
     /// Passes a `SAXParseException` to the error handler, or raises it.
-    fn fatal_error(&self, e: exi::Error) -> PyResult<()> {
+    /// EXI has no lines or columns, so those are -1.
+    fn fatal_error(&mut self, e: exi::Error) -> PyResult<()> {
+        self.engine.failed = true;
         let at = e.position();
-        let locator = self.locator(at.line as isize, at.column as isize);
+        let (line, column) = match at.line {
+            0 => (-1, -1),
+            line => (line as isize, at.column as isize),
+        };
+        let locator = self.locator(line, column);
         let exc = new_exception(
             &SAXParseException::TYPE_DEF,
             &[format!("{e}").into(), ExiPyVal::NONE, locator],
@@ -148,23 +266,31 @@ impl XMLReaderState {
         let Some(exc) = HostRef::from_val(&exc) else {
             return Err(PyError::new(ExiPyErr::SaxError, c"parse error"));
         };
-        match &self.error_handler {
-            Some(handler) => notify(handler, c"fatalError", &[exc.as_val()]),
+        match self.reader.error_handler.get() {
+            Some(handler) => notify(&handler, c"fatalError", &[exc.as_val()]),
             None => Err(raise_obj(exc.as_ptr())),
         }
     }
 
     /// Reports the start tag, now that its attributes are complete.
     fn flush_pending(&mut self) -> PyResult<()> {
-        let Some(engine) = &mut self.engine else { return Ok(()) };
-        let Some(tag) = engine.pending.take() else { return Ok(()) };
-        engine.ns_stack.push(tag.prefixes);
-        let handler = &self.content_handler;
+        let engine = &mut self.engine;
+        let Some(mut tag) = engine.pending.take() else { return Ok(()) };
+        let declared = tag.declared.len();
+        engine.scope.push(core::mem::take(&mut tag.declared));
+        if engine.is_exi() {
+            tag.qualify(&mut engine.scope);
+        }
+        engine.open.push(tag.name.qname.clone());
+        for (prefix, uri) in &self.engine.scope.innermost()[declared..] {
+            self.declare(&mut tag, prefix, uri)?;
+        }
+        let handler = &self.reader.content_handler.get();
         if handler.is_none() {
             return Ok(());
         }
         let qname = tag.name.qname.as_str();
-        if !self.feature_namespaces {
+        if !self.reader.feature_namespaces.get() {
             let attrs = attributes(&tag.attrs)?;
             return send(handler, c"startElement", || [qname.into(), attrs]);
         }
@@ -174,11 +300,7 @@ impl XMLReaderState {
         send(handler, c"startElementNS", args)
     }
 
-    fn pending(&mut self) -> Option<&mut PendingStartTag> {
-        self.engine.as_mut()?.pending.as_mut()
-    }
-
-    fn dispatch(&mut self, event: OwnedEvent) -> PyResult<()> {
+    fn dispatch(&mut self, event: OwnedEvent) -> Result<(), Failed> {
         // These belong to the start tag, or come before the first one.
         if !matches!(
             event,
@@ -190,80 +312,94 @@ impl XMLReaderState {
         ) {
             self.flush_pending()?;
         }
-        let content = &self.content_handler;
-        let lexical_handler = &self.lexical_handler;
+        let content = &self.reader.content_handler.get();
+        let lexical_handler = &self.reader.lexical_handler.get();
         match event {
             OwnedEvent::StartDocument => {
-                let locator = || [self.locator(1, 0)];
+                let is_exi = self.engine.is_exi();
+                let (line, column) = if is_exi { (-1, -1) } else { (1, 0) };
+                let locator = || [self.locator(line, column)];
                 send(content, c"setDocumentLocator", locator)?;
-                send(&self.content_handler, c"startDocument", || [])
+                send(
+                    &self.reader.content_handler.get(),
+                    c"startDocument",
+                    || [],
+                )?
             }
-            OwnedEvent::EndDocument => send(content, c"endDocument", || []),
+            OwnedEvent::EndDocument => send(content, c"endDocument", || [])?,
             OwnedEvent::StartElement(name) => {
-                if let Some(engine) = &mut self.engine {
-                    engine.pending = Some(PendingStartTag {
-                        name: TagName::new(name.as_name()),
-                        prefixes: Vec::new(),
-                        attrs: Vec::new(),
-                    });
-                }
-                Ok(())
+                let name = TagName::new(name.as_name());
+                self.engine.pending = Some(PendingStartTag::new(name));
             }
             OwnedEvent::Namespace { prefix, uri, .. } => {
-                self.namespace(&prefix, &uri)
+                if let Some(mut tag) = self.engine.pending.take() {
+                    tag.declared.push(((&*prefix).into(), (&*uri).into()));
+                    self.declare(&mut tag, &prefix, &uri)?;
+                    self.engine.pending = Some(tag);
+                }
             }
             OwnedEvent::Attribute(name, value) => {
-                if let Some(tag) = self.pending() {
+                if let Some(tag) = &mut self.engine.pending {
+                    if let OwnedValue::QName(name) = &value {
+                        let name = TagName::new(name.as_name());
+                        tag.qnames.push((tag.attrs.len(), name));
+                    }
                     let name = TagName::new(name.as_name());
-                    tag.attrs.push((name, lexical(&value)));
+                    tag.attrs.push((name, lexical(&value.as_value())?));
                 }
-                Ok(())
             }
             OwnedEvent::EndElement(name) => {
-                self.end_element(&TagName::new(name.as_name()))
+                self.end_element(TagName::new(name.as_name()))?
             }
             OwnedEvent::Characters(value) => {
-                send(content, c"characters", || [lexical(&value).into()])
+                let text = lexical(&value.as_value())?;
+                send(content, c"characters", || [text.into()])?
             }
             OwnedEvent::ProcessingInstruction { target, data } => {
                 let args = || [(&*target).into(), (&*data).into()];
-                send(content, c"processingInstruction", args)
+                send(content, c"processingInstruction", args)?
             }
             OwnedEvent::Comment(text) => {
-                send(lexical_handler, c"comment", || [(&*text).into()])
+                send(lexical_handler, c"comment", || [(&*text).into()])?
             }
             OwnedEvent::Doctype { name, public_id, system_id, .. } => {
                 let args = || {
                     [(&*name).into(), or_none(&public_id), or_none(&system_id)]
                 };
                 send(lexical_handler, c"startDTD", args)?;
-                send(&self.lexical_handler, c"endDTD", || [])
+                send(&self.reader.lexical_handler.get(), c"endDTD", || [])?
             }
             OwnedEvent::EntityReference(name) => {
-                send(content, c"skippedEntity", || [(&*name).into()])
+                send(content, c"skippedEntity", || [(&*name).into()])?
             }
-            OwnedEvent::SelfContained => Ok(()),
+            OwnedEvent::SelfContained => {}
         }
+        Ok(())
     }
 
     /// Reports a namespace declaration, as an attribute too unless only
     /// the namespace events were asked for.
-    fn namespace(&mut self, prefix: &str, uri: &str) -> PyResult<()> {
-        let namespaces = self.feature_namespaces;
-        let as_attribute = !namespaces || self.feature_namespace_prefixes;
+    fn declare(
+        &self,
+        tag: &mut PendingStartTag,
+        prefix: &str,
+        uri: &str,
+    ) -> PyResult<()> {
+        let namespaces = self.reader.feature_namespaces.get();
         if namespaces {
             let args = || [prefix.into(), uri.into()];
-            send(&self.content_handler, c"startPrefixMapping", args)?;
+            send(
+                &self.reader.content_handler.get(),
+                c"startPrefixMapping",
+                args,
+            )?;
         }
-        let Some(tag) = self.pending() else { return Ok(()) };
-        tag.prefixes.push(prefix.into());
-        if as_attribute {
+        if !namespaces || self.reader.feature_namespace_prefixes.get() {
             let (local, qname) = match prefix {
                 "" => ("xmlns", "xmlns".into()),
                 prefix => (prefix, format!("xmlns:{prefix}")),
             };
-            let uri_of_xmlns =
-                if namespaces { "http://www.w3.org/2000/xmlns/" } else { "" };
+            let uri_of_xmlns = if namespaces { XMLNS } else { "" };
             let (local, ns) = (local.into(), uri_of_xmlns.into());
             let name = TagName { uri: ns, local, qname };
             tag.attrs.push((name, uri.into()));
@@ -271,22 +407,29 @@ impl XMLReaderState {
         Ok(())
     }
 
-    fn end_element(&mut self, name: &TagName) -> PyResult<()> {
-        let prefixes = self.engine.as_mut().and_then(|e| e.ns_stack.pop());
-        let handler = &self.content_handler;
+    fn end_element(&mut self, mut name: TagName) -> PyResult<()> {
+        let declared = self.engine.scope.pop();
+        if let Some(qname) = self.engine.open.pop() {
+            name.qname = qname;
+        }
+        let handler = &self.reader.content_handler.get();
         let qname = name.qname.as_str();
         if handler.is_none() {
             return Ok(());
         }
-        if !self.feature_namespaces {
+        if !self.reader.feature_namespaces.get() {
             return send(handler, c"endElement", || [qname.into()]);
         }
         let expanded = name.expanded()?;
         let args = || [expanded.as_val(), qname.into()];
         send(handler, c"endElementNS", args)?;
-        for prefix in prefixes.iter().flatten().rev() {
+        for (prefix, _) in declared.iter().rev() {
             let args = || [prefix.as_str().into()];
-            send(&self.content_handler, c"endPrefixMapping", args)?;
+            send(
+                &self.reader.content_handler.get(),
+                c"endPrefixMapping",
+                args,
+            )?;
         }
         Ok(())
     }

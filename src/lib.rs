@@ -6,10 +6,15 @@ extern crate alloc;
 #[macro_use]
 mod tables;
 mod call;
+mod codec;
 mod dom;
 mod ffi;
+mod query;
 mod sax;
 mod value;
+mod xpath;
+mod xquery;
+mod xslt;
 
 use core::ffi::{CStr, c_char};
 
@@ -18,7 +23,7 @@ use ffi::{ExiPyModuleDef, ExiPyModulePtr};
 
 static VERSION: &CStr = cstr(concat!(env!("CARGO_PKG_VERSION"), "\0"));
 
-static DOC: &CStr = c"XML and EXI SAX readers and DOM trees.";
+static DOC: &CStr = c"XML and EXI: SAX, DOM, XPath, XQuery and XSLT.";
 static CREDITS: &CStr =
     c"Copyright (C) 2010-2026 Arc Riley. Licensed under MIT OR Apache-2.0.";
 
@@ -44,6 +49,9 @@ pub extern "C" fn exi_py_credits() -> *const c_char {
 static SUBMODULES: &[ExiPyModulePtr] = &[
     ExiPyModulePtr(&sax::MODULE),
     ExiPyModulePtr(&dom::MODULE),
+    ExiPyModulePtr(&xpath::MODULE),
+    ExiPyModulePtr(&xquery::MODULE),
+    ExiPyModulePtr(&xslt::MODULE),
     ExiPyModulePtr::NULL,
 ];
 

@@ -1,0 +1,187 @@
+//! What the DOM and SAX share to read and write EXI.
+//!
+//! | Argument | Meaning |
+//! |---|---|
+//! | `schema` | XSD text when it starts with `<`, otherwise `.exig` |
+//! | `strict` | Refuse what the schema does not allow |
+//! | `coding` | One of [`CODINGS`] |
+//! | `preserve` | Names from [`PRESERVE`]: what EXI drops by default |
+
+use alloc::boxed::Box;
+use alloc::string::String;
+use core::ffi::CStr;
+
+use exi::grammar::{GrammarSet, Grammars};
+use exi::header::{Sniff, sniff};
+use exi::strings::{GlobalConfig, GlobalStrings};
+use exi::{Coding, EventSource, Options, Preserve, Status, Value};
+
+use crate::sax::host::{HostRef, list_foreach};
+use crate::value::{ExiPyVal, ExiPyValTag, PyError, PyResult};
+
+const CODINGS: &[(&str, Coding)] = &[
+    ("bit-packed", Coding::BitPacked),
+    ("byte-aligned", Coding::ByteAligned),
+    ("pre-compression", Coding::PreCompression),
+    ("compression", Coding::Compression),
+];
+
+const PRESERVE: &[(&str, Preserve)] = &[
+    ("comments", Preserve::COMMENTS),
+    ("pis", Preserve::PIS),
+    ("dtd", Preserve::DTD),
+    ("prefixes", Preserve::PREFIXES),
+    ("lexical", Preserve::LEXICAL_VALUES),
+];
+
+/// True for EXI. No text in UTF-8 or UTF-16 looks like it.
+pub fn is_exi(bytes: &[u8]) -> bool {
+    matches!(sniff(bytes), Sniff::Exi { .. })
+}
+
+/// The bytes of a `schema` argument.
+pub fn schema_arg(schema: &ExiPyVal) -> PyResult<Option<&[u8]>> {
+    let msg = c"schema must be str (XSD), bytes (XSD or .exig) or None";
+    schema
+        .given()
+        .map(|s| s.as_bytes().ok_or(PyError::type_error(msg)))
+        .transpose()
+}
+
+pub fn load_grammar_set(schema: Option<&[u8]>) -> exi::Result<GrammarSet> {
+    match schema {
+        None => Ok(GrammarSet::schemaless()),
+        Some(xsd) if xsd.trim_ascii_start().starts_with(b"<") => {
+            GrammarSet::from_xsd(xsd)
+        }
+        Some(exig) => GrammarSet::from_exig(exig),
+    }
+}
+
+/// Reads the `strict`, `coding` and `preserve` arguments.
+pub fn options_args(
+    [strict, coding, preserve]: [&ExiPyVal; 3],
+) -> PyResult<Options> {
+    let strict = strict.flag(c"strict must be bool")?;
+    let coding = match coding.given() {
+        None => Coding::BitPacked,
+        Some(coding) => {
+            // Underscores too, as this accepted before.
+            let name = coding.text(c"coding must be str")?.replace('_', "-");
+            find(CODINGS, &name).ok_or(PyError::value_error(
+                c"coding must be 'bit-packed', 'byte-aligned', 'pre-compression' or 'compression'",
+            ))?
+        }
+    };
+    let options = Options::builder()
+        .coding(coding)
+        .strict(strict)
+        .preserve(preserve_arg(preserve)?);
+    Ok(options.build()?)
+}
+
+fn preserve_arg(names: &ExiPyVal) -> PyResult<Preserve> {
+    let mut out = Preserve::empty();
+    let Some(names) = names.given() else { return Ok(out) };
+    let msg: &CStr = c"preserve must be a list or tuple of 'comments', 'pis', 'dtd', 'prefixes' and 'lexical'";
+    let list = match names.tag {
+        ExiPyValTag::PyObj => HostRef::from_val(names),
+        _ => None,
+    }
+    .ok_or(PyError::type_error(msg))?;
+    let mut known = true;
+    list_foreach(&list, |name| {
+        match name.as_utf8().and_then(|name| find(PRESERVE, name)) {
+            Some(flag) => out |= flag,
+            None => known = false,
+        }
+        known
+    })?;
+    if known { Ok(out) } else { Err(PyError::value_error(msg)) }
+}
+
+fn find<T: Copy>(table: &[(&str, T)], name: &str) -> Option<T> {
+    table.iter().find(|(n, _)| *n == name).map(|(_, v)| *v)
+}
+
+/// Runs a reader to the end of `bytes`. A reader takes at most what
+/// its buffer holds, so one `feed` is not enough. `step` drains the
+/// reader into its sink.
+pub fn pump<R: EventSource>(
+    reader: &mut R,
+    mut bytes: &[u8],
+    feed: impl Fn(&mut R, &[u8]) -> usize,
+    end_input: impl Fn(&mut R),
+    mut step: impl FnMut(&mut R) -> exi::Result<Status>,
+) -> exi::Result<()> {
+    loop {
+        let n = feed(reader, bytes);
+        bytes = &bytes[n..];
+        if bytes.is_empty() {
+            end_input(reader);
+        }
+        if step(reader)? == Status::End {
+            return Ok(());
+        }
+    }
+}
+
+/// The lexical form of a value.
+pub fn lexical(value: &Value<'_>) -> exi::Result<String> {
+    if let Value::Str(s) = value {
+        return Ok((*s).into());
+    }
+    let mut buf = alloc::vec![0; 64];
+    loop {
+        match value.write_lexical(&mut buf) {
+            Ok(text) => return Ok(text.into()),
+            Err(e) if e.kind() == exi::ErrorKind::BufferFull => {
+                buf = alloc::vec![0; buf.len() * 4];
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Grammars with the string pool they borrow.
+pub struct OwnGrammars {
+    // Dropped in this order.
+    grammars: *mut Grammars<'static>,
+    set: *mut GrammarSet,
+    strings: *mut GlobalStrings,
+}
+
+impl OwnGrammars {
+    pub fn new(schema: Option<&[u8]>) -> exi::Result<Self> {
+        let set = load_grammar_set(schema)?;
+        let strings = GlobalStrings::new(GlobalConfig::new())?;
+        let mut own = Self {
+            grammars: core::ptr::null_mut(),
+            set: Box::into_raw(Box::new(set)),
+            strings: Box::into_raw(Box::new(strings)),
+        };
+        // SAFETY: both live until `own` drops, on an error too.
+        let grammars = unsafe { (*own.set).attach(&*own.strings)? };
+        own.grammars = Box::into_raw(Box::new(grammars));
+        Ok(own)
+    }
+
+    /// # Safety
+    ///
+    /// The reference must not outlive `self`.
+    pub unsafe fn get(&self) -> &'static Grammars<'static> {
+        unsafe { &*self.grammars }
+    }
+}
+
+impl Drop for OwnGrammars {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.grammars.is_null() {
+                drop(Box::from_raw(self.grammars));
+            }
+            drop(Box::from_raw(self.set));
+            drop(Box::from_raw(self.strings));
+        }
+    }
+}

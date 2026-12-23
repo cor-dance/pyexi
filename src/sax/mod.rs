@@ -1,5 +1,7 @@
+use alloc::vec::Vec;
 use core::ffi::{CStr, c_char};
 
+use crate::codec::schema_arg;
 use crate::ffi::{
     ExiPyConstDef, ExiPyMethodDef, ExiPyModuleDef, ExiPyTypePtr,
 };
@@ -14,19 +16,21 @@ macro_rules! classes {
 }
 
 classes! {
-    AttributesImpl AttributesNSImpl ContentHandler DTDHandler EntityResolver ErrorHandler IncrementalParser InputSource LexicalHandler Locator SAXException SAXNotRecognizedException SAXNotSupportedException SAXParseException SAXReaderNotAvailable XMLFilterBase XMLGenerator XMLReader
+    AttributesImpl AttributesNSImpl ContentHandler DTDHandler EXIGenerator EntityResolver ErrorHandler IncrementalParser InputSource LexicalHandler Locator SAXException SAXNotRecognizedException SAXNotSupportedException SAXParseException SAXReaderNotAvailable XMLFilterBase XMLGenerator XMLReader
 }
 mod engine;
 mod escape;
+mod generator;
 pub mod host;
+mod scope;
 mod tag;
 
 use InputSource::InputSourceState;
-use XMLReader::XMLReaderState;
+use XMLReader::{Setting, XMLReaderState};
 use host::HostRef;
 
 static SAX_DOC: &CStr =
-    cr#"Layer 1 streaming event interface (SAX) for XML input.
+    cr#"Layer 1 streaming event interface (SAX) for XML and EXI.
 
 Mirrors Python's standard library ``xml.sax`` API on top of libexi.
 
@@ -36,6 +40,15 @@ Mirrors Python's standard library ``xml.sax`` API on top of libexi.
 >>> exi.sax.parseString('<a x="1">hi</a>', gen)
 >>> buf.getvalue()
 '<?xml version="1.0" encoding="iso-8859-1"?>\n<a x="1">hi</a>'
+
+The same functions read EXI, and an EXIGenerator writes it:
+
+>>> packet = io.BytesIO()
+>>> exi.sax.parseString('<a x="1">hi</a>', exi.sax.EXIGenerator(packet))
+>>> buf = io.StringIO()
+>>> exi.sax.parseString(packet.getvalue(), exi.sax.XMLGenerator(buf, 'utf-8'))
+>>> buf.getvalue()
+'<?xml version="1.0" encoding="utf-8"?>\n<a x="1">hi</a>'
 "#;
 
 static MAKE_PARSER_DOC: &CStr = c"make_parser(parser_list=())
@@ -48,9 +61,11 @@ Create and return a new SAX XMLReader parser.
 True
 ";
 
-static PARSE_DOC: &CStr = cr#"parse(source, handler, errorHandler=None)
+static PARSE_DOC: &CStr = cr#"parse(source, handler, errorHandler=None, schema=None)
 
-Parse an XML document from a filename, InputSource, or file-like object.
+Parse an XML or EXI document from a filename, InputSource, or file-like
+object. schema is what EXI input was written with: XSD text, or the bytes of
+an .exig file.
 
 >>> import io, exi.sax
 >>> buf = io.StringIO()
@@ -60,9 +75,10 @@ Parse an XML document from a filename, InputSource, or file-like object.
 "#;
 
 static PARSE_STRING_DOC: &CStr =
-    cr#"parseString(string, handler, errorHandler=None)
+    cr#"parseString(string, handler, errorHandler=None, schema=None)
 
-Parse an XML document from a string or bytes object.
+Parse an XML or EXI document from a string or bytes object. schema is as for
+parse().
 
 >>> import io, exi.sax
 >>> buf = io.StringIO()
@@ -109,26 +125,34 @@ Turn a filename, file-like object, or InputSource into an InputSource.
 ";
 
 /// A reader that calls `handler`.
-fn reader(handler: &ExiPyVal, errors: &ExiPyVal) -> XMLReaderState {
-    XMLReaderState {
-        content_handler: HostRef::from_val(handler),
-        error_handler: HostRef::from_val(errors),
+fn reader(
+    handler: &ExiPyVal,
+    errors: &ExiPyVal,
+    schema: &ExiPyVal,
+) -> PyResult<XMLReaderState> {
+    Ok(XMLReaderState {
+        content_handler: Setting::new(HostRef::from_val(handler)),
+        error_handler: Setting::new(HostRef::from_val(errors)),
+        schema: Setting::new(schema_arg(schema)?.map(Vec::from)),
         ..Default::default()
-    }
+    })
 }
 
-fn parse((): (), [source, handler, errors]: &[ExiPyVal; 3]) -> PyResult<()> {
+fn parse(
+    (): (),
+    [source, handler, errors, schema]: &[ExiPyVal; 4],
+) -> PyResult<()> {
     if source.set().is_none() || handler.set().is_none() {
         return Err(PyError::type_error(
             c"parse(source, handler) missing required arguments",
         ));
     }
-    reader(handler, errors).parse_source(source)
+    reader(handler, errors, schema)?.parse_source(source)
 }
 
 fn parse_string(
     (): (),
-    [string, handler, errors]: &[ExiPyVal; 3],
+    [string, handler, errors, schema]: &[ExiPyVal; 4],
 ) -> PyResult<()> {
     if string.set().is_none() || handler.set().is_none() {
         return Err(PyError::type_error(
@@ -139,7 +163,7 @@ fn parse_string(
         let msg = c"parseString() expected str or bytes";
         return Err(PyError::type_error(msg));
     };
-    reader(handler, errors).feed_bytes(bytes, true)
+    reader(handler, errors, schema)?.finish(bytes)
 }
 
 fn prepare_input_source((): (), [source, _base]: &[ExiPyVal; 2]) -> PyResult {
@@ -164,8 +188,8 @@ static METHODS: &[ExiPyMethodDef] = methods! {
     "make_parser"["parser_list"] => |(), _| {
         XMLReaderState::default().into_object()
     }, MAKE_PARSER_DOC;
-    "parse"["source", "handler", "errorHandler"] => parse, PARSE_DOC;
-    "parseString"["string", "handler", "errorHandler"] => parse_string,
+    "parse"["source", "handler", "errorHandler", "schema"] => parse, PARSE_DOC;
+    "parseString"["string", "handler", "errorHandler", "schema"] => parse_string,
         PARSE_STRING_DOC;
     "escape"["data", "entities"] => escape::escape, ESCAPE_DOC;
     "unescape"["data", "entities"] => escape::unescape, UNESCAPE_DOC;
@@ -194,6 +218,7 @@ static TYPES: &[ExiPyTypePtr] = &[
     ExiPyTypePtr(&IncrementalParser::TYPE_DEF),
     ExiPyTypePtr(&XMLFilterBase::TYPE_DEF),
     ExiPyTypePtr(&XMLGenerator::TYPE_DEF),
+    ExiPyTypePtr(&EXIGenerator::TYPE_DEF),
     ExiPyTypePtr::NULL,
 ];
 
@@ -219,6 +244,7 @@ static CONSTANTS: &[ExiPyConstDef] = constants! {
     c"feature_external_pes" => FEATURE_EXTERNAL_PES;
     c"property_lexical_handler" => PROPERTY_LEXICAL_HANDLER;
     c"property_encoding" => PROPERTY_ENCODING;
+    c"property_schema" => PROPERTY_SCHEMA;
 };
 
 /// Descriptor for the `exi.sax` submodule.

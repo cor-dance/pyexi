@@ -1,5 +1,6 @@
 use core::ffi::{CStr, c_void};
 
+use crate::dom::inner::dom_err;
 use crate::ffi::{ExiPyMethodDef, ExiPyMethodFn, ExiPyTypeDef};
 use crate::value::{ExiPyVal, PyError, PyResult};
 
@@ -50,6 +51,11 @@ pub(super) fn init(
     }
     set_attr(exc, c"_msg", msg)?;
     set_attr(exc, c"_exception", cause.given().unwrap_or(&ExiPyVal::NONE))
+}
+
+/// Raises a `SAXException` that says what libexi refused.
+pub(super) fn error(e: &exi::Error) -> PyError {
+    dom_err(&TYPE_DEF, &alloc::format!("{e}"))
 }
 
 const INIT: ExiPyMethodFn =

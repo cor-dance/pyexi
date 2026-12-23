@@ -316,6 +316,20 @@ pub struct ExiPyHostOps {
     pub as_bytes: Option<
         unsafe extern "C" fn(obj: *mut c_void, out: *mut ExiPyVal) -> bool,
     >,
+    pub inspect: Option<unsafe extern "C" fn(obj: *mut c_void) -> ExiPyResult>,
+    pub new_list: Option<
+        unsafe extern "C" fn(
+            argc: usize,
+            argv: *const ExiPyVal,
+        ) -> ExiPyResult,
+    >,
+    pub list_foreach: Option<
+        unsafe extern "C" fn(
+            list: *mut c_void,
+            cb: ExiPyDictIterFn,
+            ctx: *mut c_void,
+        ) -> ExiPyResult,
+    >,
 }
 
 static HOST_OPS: std::sync::OnceLock<ExiPyHostOps> =

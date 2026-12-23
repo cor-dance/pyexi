@@ -1,5 +1,6 @@
 //! Calls into Python: attributes, methods, dicts and exceptions.
 
+use alloc::vec::Vec;
 use core::ffi::{CStr, c_void};
 use core::mem::ManuallyDrop;
 
@@ -157,6 +158,72 @@ pub fn dict_foreach<F: FnMut(&ExiPyVal, &ExiPyVal) -> bool>(
         guard(|| unsafe { (*f.cast::<F>())(&*key, &*val) })
     }
     host!(dict_foreach(dict.ptr, each::<F>, (&raw mut f).cast()))
+}
+
+/// What a Python object is, for the kinds that XPath values come from.
+pub enum Kind {
+    Float(HostRef),
+    Int(HostRef),
+    Decimal(HostRef),
+    List,
+    Dict,
+    Other,
+}
+
+/// Tells the kind of an object. A number comes with its text.
+pub fn inspect(obj: &HostRef) -> PyResult<Kind> {
+    let found = host!(inspect(obj.ptr))?;
+    let text = || {
+        HostRef::from_val(&found)
+            .ok_or(PyError::runtime(c"a number without a text"))
+    };
+    Ok(match found.int_val {
+        1 => Kind::Float(text()?),
+        2 => Kind::Int(text()?),
+        3 => Kind::Decimal(text()?),
+        4 => Kind::List,
+        5 => Kind::Dict,
+        _ => Kind::Other,
+    })
+}
+
+/// Creates a Python `list` of `items`.
+pub fn list(items: &[ExiPyVal]) -> PyResult {
+    host!(new_list(items.len(), items.as_ptr()))
+}
+
+/// Calls `f` with each item of a `list` or `tuple` until it returns
+/// false.
+pub fn list_foreach<F: FnMut(&ExiPyVal) -> bool>(
+    list: &HostRef,
+    mut f: F,
+) -> PyResult {
+    unsafe extern "C" fn each<F: FnMut(&ExiPyVal) -> bool>(
+        f: *mut c_void,
+        _index: *const ExiPyVal,
+        item: *const ExiPyVal,
+    ) -> bool {
+        guard(|| unsafe { (*f.cast::<F>())(&*item) })
+    }
+    host!(list_foreach(list.ptr, each::<F>, (&raw mut f).cast()))
+}
+
+/// What `f` returns for each item of a `list` or `tuple`, or its first
+/// error.
+pub fn map_list<T>(
+    list: &HostRef,
+    mut f: impl FnMut(&ExiPyVal) -> PyResult<T>,
+) -> PyResult<Vec<T>> {
+    let mut out = Ok(Vec::new());
+    list_foreach(list, |item| {
+        match (f(item), &mut out) {
+            (Ok(v), Ok(all)) => all.push(v),
+            (Err(e), _) => out = Err(e),
+            _ => {}
+        }
+        out.is_ok()
+    })?;
+    out
 }
 
 /// Creates a 2-tuple `(a, b)`.

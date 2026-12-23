@@ -194,8 +194,57 @@ static int py_to_val(PyObject *obj, ExiPyVal *out) {
     return 0;
 }
 
+/* As py_to_val, but an int too large for it stays an object. */
+static int py_to_any(PyObject *obj, ExiPyVal *out) {
+    if (py_to_val(obj, out) == 0) {
+        return 0;
+    }
+    if (!PyLong_Check(obj) || !PyErr_ExceptionMatches(PyExc_OverflowError)) {
+        return -1;
+    }
+    PyErr_Clear();
+    memset(out, 0, sizeof(*out));
+    out->tag = EXI_PY_VAL_PYOBJ;
+    out->ptr = (void *)obj;
+    return 0;
+}
+
+static PyObject *decimal_type(void) {
+    PyObject *decimal = PyImport_ImportModule("decimal");
+    if (decimal == NULL) {
+        return NULL;
+    }
+    PyObject *type = PyObject_GetAttrString(decimal, "Decimal");
+    Py_DECREF(decimal);
+    return type;
+}
+
+/* The number that the text of val spells. */
+static PyObject *number_from_val(ExiPyVal val) {
+    ExiPyValTag tag = val.tag;
+    PyObject *text = str_from_val(val);
+    if (text == NULL) {
+        return NULL;
+    }
+    PyObject *type;
+    if (tag == EXI_PY_VAL_DECIMAL) {
+        type = decimal_type();
+    } else {
+        type = Py_NewRef(tag == EXI_PY_VAL_FLOAT ? (PyObject *)&PyFloat_Type
+                                                 : (PyObject *)&PyLong_Type);
+    }
+    PyObject *number = type != NULL ? PyObject_CallOneArg(type, text) : NULL;
+    Py_XDECREF(type);
+    Py_DECREF(text);
+    return number;
+}
+
 static PyObject *val_to_py(ExiPyVal val) {
     switch (val.tag) {
+        case EXI_PY_VAL_FLOAT:
+        case EXI_PY_VAL_BIGINT:
+        case EXI_PY_VAL_DECIMAL:
+            return number_from_val(val);
         case EXI_PY_VAL_NONE:
             Py_RETURN_NONE;
         case EXI_PY_VAL_BOOL:
@@ -1125,7 +1174,7 @@ static ExiPyResult host_dict_foreach(void *dict, ExiPyDictIterFn cb, void *ctx) 
     Py_ssize_t pos = 0;
     while (PyDict_Next((PyObject *)dict, &pos, &key, &val)) {
         ExiPyVal kv, vv;
-        if (py_to_val(key, &kv) < 0 || py_to_val(val, &vv) < 0) {
+        if (py_to_any(key, &kv) < 0 || py_to_any(val, &vv) < 0) {
             res.err = EXI_PY_ERR_PY;
             return res;
         }
@@ -1240,6 +1289,100 @@ static bool host_as_bytes(void *obj, ExiPyVal *out) {
     return false;
 }
 
+static ExiPyResult host_inspect(void *ptr) {
+    PyObject *obj = (PyObject *)ptr;
+    ExiPyResult res;
+    memset(&res, 0, sizeof(res));
+    res.val.tag = EXI_PY_VAL_PYOBJ;
+    PyObject *text = NULL;
+    if (PyFloat_Check(obj)) {
+        res.val.int_val = EXI_PY_KIND_FLOAT;
+        text = PyFloat_Type.tp_repr(obj);
+    } else if (PyLong_Check(obj)) {
+        res.val.int_val = EXI_PY_KIND_INT;
+        text = PyLong_Type.tp_repr(obj);
+    } else if (PyList_Check(obj) || PyTuple_Check(obj)) {
+        res.val.int_val = EXI_PY_KIND_LIST;
+        return res;
+    } else if (PyDict_Check(obj)) {
+        res.val.int_val = EXI_PY_KIND_DICT;
+        return res;
+    } else {
+        PyObject *type = decimal_type();
+        int is_decimal = type != NULL ? PyObject_IsInstance(obj, type) : -1;
+        Py_XDECREF(type);
+        if (is_decimal == 0) {
+            return res;
+        }
+        if (is_decimal > 0) {
+            res.val.int_val = EXI_PY_KIND_DECIMAL;
+            /* Without an exponent, which xs:decimal does not have. */
+            text = PyObject_CallMethod(obj, "__format__", "s", "f");
+        }
+    }
+    if (text == NULL) {
+        res.err = EXI_PY_ERR_PY;
+        return res;
+    }
+    res.val.ptr = (void *)text;
+    res.val.cap = 1;
+    return res;
+}
+
+static ExiPyResult host_new_list(size_t argc, const ExiPyVal *argv) {
+    ExiPyResult res;
+    memset(&res, 0, sizeof(res));
+    PyObject *list = PyList_New((Py_ssize_t)argc);
+    bool failed = list == NULL;
+    for (size_t i = 0; i < argc; i++) {
+        /* Each value is taken over, also after a failure. */
+        PyObject *item = failed ? NULL : val_to_py(argv[i]);
+        if (item != NULL) {
+            PyList_SET_ITEM(list, (Py_ssize_t)i, item);
+        } else if (!failed) {
+            failed = true;
+        } else {
+            PyObject *type, *value, *traceback;
+            PyErr_Fetch(&type, &value, &traceback);
+            Py_XDECREF(val_to_py(argv[i]));
+            PyErr_Restore(type, value, traceback);
+        }
+    }
+    if (failed) {
+        Py_XDECREF(list);
+        res.err = EXI_PY_ERR_PY;
+        return res;
+    }
+    res.val.tag = EXI_PY_VAL_PYOBJ;
+    res.val.ptr = (void *)list;
+    res.val.cap = 1;
+    return res;
+}
+
+static ExiPyResult host_list_foreach(void *list, ExiPyDictIterFn cb, void *ctx) {
+    ExiPyResult res;
+    memset(&res, 0, sizeof(res));
+    PyObject *items = PySequence_Fast((PyObject *)list, "expected list or tuple");
+    if (items == NULL) {
+        res.err = EXI_PY_ERR_PY;
+        return res;
+    }
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(items); i++) {
+        ExiPyVal index = {.tag = EXI_PY_VAL_INT, .int_val = (ptrdiff_t)i};
+        ExiPyVal item;
+        if (py_to_any(PySequence_Fast_GET_ITEM(items, i), &item) < 0) {
+            Py_DECREF(items);
+            res.err = EXI_PY_ERR_PY;
+            return res;
+        }
+        if (!cb(ctx, &index, &item)) {
+            break;
+        }
+    }
+    Py_DECREF(items);
+    return res;
+}
+
 static const ExiPyHostOps g_host_ops = {
     .incref = host_incref,
     .decref = host_decref,
@@ -1258,6 +1401,9 @@ static const ExiPyHostOps g_host_ops = {
     .raise_obj = host_raise_obj,
     .new_exception = host_new_exception,
     .as_bytes = host_as_bytes,
+    .inspect = host_inspect,
+    .new_list = host_new_list,
+    .list_foreach = host_list_foreach,
 };
 
 PyMODINIT_FUNC PyInit_exi(void) {

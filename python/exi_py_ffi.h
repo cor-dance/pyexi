@@ -68,8 +68,22 @@ typedef enum {
     EXI_PY_VAL_OBJ = 5,
     EXI_PY_VAL_STREAM = 6,
     EXI_PY_VAL_PYOBJ = 7,
-    EXI_PY_VAL_UNSET = 8
+    EXI_PY_VAL_UNSET = 8,
+    /* Numbers as text, in ptr and len: output only. */
+    EXI_PY_VAL_FLOAT = 9,
+    EXI_PY_VAL_BIGINT = 10,
+    EXI_PY_VAL_DECIMAL = 11
 } ExiPyValTag;
+
+/* What host_ops.inspect finds. */
+typedef enum {
+    EXI_PY_KIND_OTHER = 0,
+    EXI_PY_KIND_FLOAT = 1,
+    EXI_PY_KIND_INT = 2,
+    EXI_PY_KIND_DECIMAL = 3,
+    EXI_PY_KIND_LIST = 4,
+    EXI_PY_KIND_DICT = 5
+} ExiPyKind;
 
 typedef struct ExiPyTypeDef ExiPyTypeDef;
 typedef struct ExiPyModuleDef ExiPyModuleDef;
@@ -170,6 +184,12 @@ typedef struct {
     ExiPyResult (*raise_obj)(void *obj);
     ExiPyResult (*new_exception)(const ExiPyTypeDef *type_def, size_t argc, const ExiPyVal *argv);
     bool (*as_bytes)(void *obj, ExiPyVal *out);
+    /* The kind of an object in int_val, and the text of a number, as an
+     * owned str, in ptr. */
+    ExiPyResult (*inspect)(void *obj);
+    ExiPyResult (*new_list)(size_t argc, const ExiPyVal *argv);
+    /* Each index and item of a list or tuple. */
+    ExiPyResult (*list_foreach)(void *list, ExiPyDictIterFn cb, void *ctx);
 } ExiPyHostOps;
 
 void exi_py_register_host_ops(const ExiPyHostOps *ops);

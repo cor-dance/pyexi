@@ -11,12 +11,41 @@ use crate::value::{ExiPyVal, PyResult};
 use super::AttributesImpl::AttributesState;
 use super::AttributesNSImpl;
 use super::host::{HostRef, dict, new_tuple2};
+use super::scope::{Declared, Scope};
 
 /// An element whose attributes are still arriving.
 pub(super) struct PendingStartTag {
     pub(super) name: TagName,
-    pub(super) prefixes: Vec<String>,
+    pub(super) declared: Vec<Declared>,
     pub(super) attrs: Vec<(TagName, String)>,
+    /// The attributes, by index, whose value is a name, as that of
+    /// `xsi:type` is.
+    pub(super) qnames: Vec<(usize, TagName)>,
+}
+
+pub(super) const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
+
+impl PendingStartTag {
+    pub(super) fn new(name: TagName) -> Self {
+        let (declared, attrs) = (Vec::new(), Vec::new());
+        Self { name, declared, attrs, qnames: Vec::new() }
+    }
+
+    /// Gives names the prefixes that EXI left out. The innermost
+    /// element of `scope` is this one, and gets the declarations.
+    pub(super) fn qualify(&mut self, scope: &mut Scope) {
+        self.name.qualify(scope, true);
+        for (name, _) in &mut self.attrs {
+            // Without namespace support, a declaration has no URI.
+            if name.uri != XMLNS && !name.is_declaration() {
+                name.qualify(scope, false);
+            }
+        }
+        for (i, mut name) in core::mem::take(&mut self.qnames) {
+            name.qualify(scope, false);
+            self.attrs[i].1 = name.qname;
+        }
+    }
 }
 
 /// A name in the forms that handlers take it in.
@@ -33,6 +62,22 @@ impl TagName {
             local: name.local_name().into(),
             qname: qualified(&name),
         }
+    }
+
+    fn is_declaration(&self) -> bool {
+        self.qname == "xmlns" || self.qname.starts_with("xmlns:")
+    }
+
+    fn qualify(&mut self, scope: &mut Scope, element: bool) {
+        if let Some((prefix, _)) = self.qname.split_once(':') {
+            if scope.uri(prefix) == Some(&self.uri) {
+                return;
+            }
+        }
+        self.qname = match scope.prefix_for(&self.uri, element) {
+            prefix if prefix.is_empty() => self.local.clone(),
+            prefix => prefix + ":" + &self.local,
+        };
     }
 
     /// The `(uri, localname)` tuple, with `None` for no namespace.

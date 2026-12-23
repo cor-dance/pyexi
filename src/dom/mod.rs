@@ -1,14 +1,15 @@
 use alloc::vec::Vec;
 use core::ffi::{CStr, c_char};
 
-use exi::dom::Document as ExiDocument;
+use exi::dom::{Document as ExiDocument, DocumentBuilder};
 use exi::grammar::Grammars;
 use exi::strings::GlobalStrings;
 use exi::xml::{XmlConfig, XmlReader};
 use exi::{
-    Coding, Options, Reader, ReaderConfig, Writer, WriterConfig, transcode,
+    EventSource, Options, Preserve, Reader, ReaderConfig, Writer, WriterConfig,
 };
 
+use crate::codec::{is_exi, load_grammar_set, pump, schema_arg};
 use crate::ffi::{
     ExiPyConstDef, ExiPyMethodDef, ExiPyModuleDef, ExiPyTypePtr,
 };
@@ -30,8 +31,7 @@ mod children;
 pub mod inner;
 mod serialize;
 
-use Document::load_grammar_set;
-use inner::DomDocInner;
+use inner::{DomDocInner, DomNodeHandle};
 
 static DOM_DOC: &CStr =
     cr#"Layer 2 document tree interface (DOM) for XML and EXI.
@@ -77,41 +77,39 @@ Return a DOMImplementation object.
 True
 ";
 
-fn is_exi_bytes(bytes: &[u8]) -> bool {
-    if bytes.starts_with(b"$EXI") {
-        return true;
-    }
-    let trimmed = bytes.trim_ascii_start();
-    if trimmed.starts_with(b"<") || trimmed.starts_with(b"\xef\xbb\xbf<") {
-        return false;
-    }
-    matches!(bytes.first(), Some(b) if (*b & 0b1100_0000) == 0b1000_0000)
-}
-
-fn read_exi(
+pub(crate) fn read_exi(
     strings: &'static GlobalStrings,
     grammars: &Grammars<'_>,
     bytes: &[u8],
 ) -> exi::Result<ExiDocument<'static>> {
     let mut r: Reader = Reader::new(ReaderConfig::new(grammars))?;
-    r.feed(bytes);
-    r.end_input();
-    ExiDocument::read(strings, &mut r)
+    let mut tree = DocumentBuilder::new(strings);
+    pump(&mut r, bytes, Reader::feed, Reader::end_input, |r| {
+        r.drain(&mut tree)
+    })?;
+    tree.finish()
 }
 
 /// Encodes XML text with a schema, so that its values get their types.
+/// `strict` leaves out what a schema never describes: comments,
+/// processing instructions and prefixes.
 fn encode(
     grammars: &Grammars<'_>,
     xml: &[u8],
     strict: bool,
 ) -> exi::Result<Vec<u8>> {
-    let mut r: XmlReader = XmlReader::new(XmlConfig::new(), grammars);
-    r.feed(xml);
-    r.end_input();
-    let options = Options::builder().coding(Coding::BitPacked).strict(strict);
-    let config = WriterConfig::new(options.build()?, grammars);
+    let mut r: XmlReader =
+        XmlReader::new(XmlConfig::new().report_doctype(!strict), grammars);
+    let keep = match strict {
+        true => Preserve::empty(),
+        false => !Preserve::LEXICAL_VALUES,
+    };
+    let options = Options::builder().strict(strict).preserve(keep).build()?;
+    let config = WriterConfig::new(options, grammars);
     let mut w = Writer::new(Vec::new(), config)?;
-    transcode(&mut r, &mut w)?;
+    pump(&mut r, xml, XmlReader::feed, XmlReader::end_input, |r| {
+        r.drain(&mut w)
+    })?;
     Ok(w.into_sink())
 }
 
@@ -121,10 +119,19 @@ fn parse_bytes(
     schema: &ExiPyVal,
     strict: &ExiPyVal,
 ) -> PyResult {
-    let schema = schema.given().and_then(ExiPyVal::as_bytes);
+    let schema = schema_arg(schema)?;
     let strict = strict.flag(STRICT)?;
-    let document = DomDocInner::build(|strings| {
-        let is_exi = is_exi_bytes(bytes);
+    Ok(document(bytes, schema, strict)?.into_object())
+}
+
+/// A document from EXI or XML.
+pub(crate) fn document(
+    bytes: &[u8],
+    schema: Option<&[u8]>,
+    strict: bool,
+) -> exi::Result<DomNodeHandle> {
+    DomDocInner::build(|strings| {
+        let is_exi = is_exi(bytes);
         if !is_exi && schema.is_none() {
             return ExiDocument::parse_xml(strings, bytes);
         }
@@ -135,8 +142,7 @@ fn parse_bytes(
         }
         let exi = encode(&grammars, bytes, strict)?;
         read_exi(strings, &grammars, &exi)
-    })?;
-    Ok(document.into_object())
+    })
 }
 
 const STRICT: &CStr = c"strict must be bool";
