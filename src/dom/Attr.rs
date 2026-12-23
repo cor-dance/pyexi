@@ -21,6 +21,8 @@ Represents an attribute of an Element.
 '42'
 >>> attr.ownerElement.tagName
 'item'
+>>> str(attr)
+'<DOM Attr: id>'
 "#;
 
 fn owner_element(h: &DomNodeHandle) -> Option<ExiPyVal> {
@@ -28,17 +30,56 @@ fn owner_element(h: &DomNodeHandle) -> Option<ExiPyVal> {
     (h.tree().kind(parent) == NodeKind::Element).then(|| h.wrap(parent))
 }
 
+static NAME_PROP_DOC: &CStr = cr#"Qualified name of the attribute.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a xmlns:p="urn:p" p:x="1"/>')
+>>> doc.documentElement.getAttributeNodeNS('urn:p', 'x').name
+'p:x'
+"#;
+
+static VALUE_PROP_DOC: &CStr = cr#"String value of the attribute.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a x="1"/>')
+>>> x = doc.documentElement.getAttributeNode('x')
+>>> x.value
+'1'
+>>> x.value = '2'
+>>> doc.toxml()
+'<a x="2"/>'
+"#;
+
+static SPECIFIED_PROP_DOC: &CStr = cr#"True if this attribute was explicitly given a value.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a x="1"/>')
+>>> doc.documentElement.getAttributeNode('x').specified
+True
+"#;
+
+static OWNER_ELEMENT_PROP_DOC: &CStr = cr#"The Element node this attribute is attached to, or None.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a x="1"/>')
+>>> x = doc.documentElement.getAttributeNode('x')
+>>> x.ownerElement.tagName
+'a'
+>>> doc.createAttribute('y').ownerElement is None
+True
+"#;
+
 static PROPS: &[ExiPyPropDef] = props! {
     "name" => [
         |h: &DomNodeHandle| qname_of(&h.tree(), h.node)
-    ], c"Qualified name of the attribute.";
+    ], NAME_PROP_DOC;
     "value" => [
         Text::data, |h, v| Node::set_content(h, v, c"Attr.value must be str")
-    ], c"String value of the attribute.";
+    ], VALUE_PROP_DOC;
     "specified" => [|()| true],
-        c"True if this attribute was explicitly given a value.";
+        SPECIFIED_PROP_DOC;
     "ownerElement" => [owner_element],
-        c"The Element node this attribute is attached to, or None.";
+        OWNER_ELEMENT_PROP_DOC;
 };
 
 /// Type descriptor for `exi.dom.Attr`.

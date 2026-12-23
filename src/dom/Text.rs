@@ -10,7 +10,7 @@ use crate::value::{ExiPyVal, PyResult};
 use super::inner::{DomNodeHandle, dom_err};
 use super::{DOMException, Node};
 
-static DOC: &CStr = c"Text()
+static DOC: &CStr = cr#"Text()
 
 Represents textual content in an Element or Attr.
 
@@ -22,7 +22,9 @@ Represents textual content in an Element or Attr.
 >>> t.appendData(' world')
 >>> t.data
 'hello world'
-";
+>>> str(t)
+'<DOM Text node "hello world">'
+"#;
 
 static SUBSTRING_DOC: &CStr = c"substringData(offset, count)
 
@@ -195,11 +197,40 @@ static METHODS: &[ExiPyMethodDef] = methods! {
     "splitText"(1) => split_text, SPLIT_DOC;
 };
 
+static DATA_PROP_DOC: &CStr = c"Character data of the Text node.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a>one</a>')
+>>> text = doc.documentElement.firstChild
+>>> text.data
+'one'
+>>> text.data = '1 < 2'
+>>> doc.toxml()
+'<a>1 &lt; 2</a>'
+";
+
+static LENGTH_PROP_DOC: &CStr = c"Number of characters in the Text node.
+
+>>> import exi.dom
+>>> exi.dom.Document().createTextNode('one').length
+3
+";
+
+static WHOLE_TEXT_PROP_DOC: &CStr = c"Concatenated text of all logically adjacent Text nodes.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a>onetwo</a>')
+>>> text = doc.documentElement.firstChild
+>>> two = text.splitText(3)
+>>> text.data, text.wholeText
+('one', 'onetwo')
+";
+
 static PROPS: &[ExiPyPropDef] = props! {
-    "data" => [data, set_data], c"Character data of the Text node.";
-    "length" => [length], c"Number of characters in the Text node.";
+    "data" => [data, set_data], DATA_PROP_DOC;
+    "length" => [length], LENGTH_PROP_DOC;
     "wholeText" => [whole_text],
-        c"Concatenated text of all logically adjacent Text nodes.";
+        WHOLE_TEXT_PROP_DOC;
 };
 
 /// Type descriptor for `exi.dom.Text`.

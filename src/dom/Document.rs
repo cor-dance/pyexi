@@ -11,6 +11,7 @@ use crate::ffi::{ExiPyMethodDef, ExiPyPropDef, ExiPyTypeDef};
 use crate::value::{ExiPyVal, PyError, PyResult};
 
 use super::Element::{get_elements_by_tag_name, get_elements_by_tag_name_ns};
+use super::children::clone_node;
 use super::inner::{DomDocInner, DomNodeHandle, make_exi_name};
 use super::{DOMImplementation, Node};
 
@@ -25,6 +26,8 @@ Represents an entire XML or EXI document.
 >>> _ = root.appendChild(doc.createElement('book'))
 >>> doc.toxml()
 '<catalog><book/></catalog>'
+>>> str(doc)
+'<DOM Document>'
 ";
 
 static CREATE_ELEM_DOC: &CStr = c"createElement(tagName)
@@ -247,12 +250,14 @@ fn import_node(h: &DomNodeHandle, [node, deep]: &[ExiPyVal; 2]) -> PyResult {
     };
     let node = Node::node_arg(node, c"expected Node")?;
     let deep = deep.flag(c"deep must be bool")?;
-    create(h, |doc| {
-        if Rc::ptr_eq(&h.doc, &node.doc) {
-            return doc.copy(node.node, deep);
-        }
-        doc.import(&node.tree(), node.node, deep)
-    })
+    if Rc::ptr_eq(&h.doc, &node.doc) {
+        return clone_node(node, &[deep.into()]);
+    }
+    let copy = h.tree_mut().import(&node.tree(), node.node, deep)?;
+    if node.is_fragment(node.node) {
+        h.doc.borrow_mut().mark_fragment(copy);
+    }
+    Ok(h.wrap(copy))
 }
 
 const XML_ID: (&str, &str) = ("http://www.w3.org/XML/1998/namespace", "id");
@@ -329,14 +334,50 @@ static METHODS: &[ExiPyMethodDef] = methods! {
     "toexi"["schema", "strict", "coding", "preserve"] => toexi, TOEXI_DOC;
 };
 
+static DOCUMENT_ELEMENT_PROP_DOC: &CStr = c"The root Element of the document, or None.
+
+>>> import exi.dom
+>>> exi.dom.parseString('<a/>').documentElement.tagName
+'a'
+>>> exi.dom.Document().documentElement is None
+True
+";
+
+static DOCTYPE_PROP_DOC: &CStr = c"The DocumentType node, or None.
+
+>>> import exi.dom
+>>> exi.dom.parseString('<!DOCTYPE a><a/>').doctype.name
+'a'
+>>> exi.dom.parseString('<a/>').doctype is None
+True
+";
+
+static DOCUMENT_URI_PROP_DOC: &CStr = c"The URI of the document, or None. XPath's document-uri() is this.
+
+>>> import exi.dom, exi.xpath
+>>> doc = exi.dom.parseString('<a/>')
+>>> doc.documentURI is None
+True
+>>> doc.documentURI = 'urn:a'
+>>> exi.xpath.evaluate('document-uri(/)', doc)
+['urn:a']
+";
+
+static IMPLEMENTATION_PROP_DOC: &CStr = c"The DOMImplementation object for this document.
+
+>>> import exi.dom
+>>> exi.dom.Document().implementation.hasFeature('core', '2.0')
+True
+";
+
 static PROPS: &[ExiPyPropDef] = props! {
     "documentElement" => [|h| Node::linked(h, |d, _| d.root())],
-        c"The root Element of the document, or None.";
-    "doctype" => [doctype], c"The DocumentType node, or None.";
+        DOCUMENT_ELEMENT_PROP_DOC;
+    "doctype" => [doctype], DOCTYPE_PROP_DOC;
     "documentURI" => [document_uri, set_document_uri],
-        c"The URI of the document, or None. XPath's document-uri() is this.";
+        DOCUMENT_URI_PROP_DOC;
     "implementation" => [|()| DOMImplementation::implementation()],
-        c"The DOMImplementation object for this document.";
+        IMPLEMENTATION_PROP_DOC;
 };
 
 /// Type descriptor for `exi.dom.Document`.

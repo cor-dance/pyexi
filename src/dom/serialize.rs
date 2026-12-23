@@ -11,10 +11,29 @@ use crate::value::{ExiPyVal, PyError, PyResult};
 
 use super::inner::{DomNodeHandle, qname_of};
 
+/// Text as XML writes it. A parser would turn a bare CR into LF.
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\r', "&#13;")
+}
+
+/// The value of an attribute, to go between double quotes.
+fn escaped_value(value: &str) -> String {
+    escaped(value)
+        .replace('"', "&quot;")
+        .replace('\t', "&#9;")
+        .replace('\n', "&#10;")
+}
+
 /// A document or the subtree at `id` as XML text.
 fn to_xml(doc: &Document<'static>, id: NodeId) -> exi::Result<String> {
-    if doc.kind(id) == NodeKind::Document {
-        return doc.to_xml();
+    match doc.kind(id) {
+        NodeKind::Document => return doc.to_xml(),
+        // `XmlWriter` takes text only inside an element.
+        NodeKind::Text => return Ok(escaped(&doc.content(id))),
+        _ => {}
     }
     let config = XmlWriterConfig::new()
         .prefixes(PrefixPolicy::FromEvents)
@@ -24,8 +43,8 @@ fn to_xml(doc: &Document<'static>, id: NodeId) -> exi::Result<String> {
     Ok(String::from_utf8_lossy(&w.into_sink()).into_owned())
 }
 
-/// Writes indented XML as `xml.dom.minidom` does: text is written as it
-/// is, and blank text between elements is left out.
+/// Writes indented XML as `xml.dom.minidom` does, except that blank
+/// text between elements is left out.
 struct Pretty<'a> {
     doc: &'a Document<'static>,
     indent: &'a str,
@@ -57,7 +76,9 @@ impl Pretty<'_> {
                 doc.children(id).for_each(|k| self.node(k, 0));
             }
             NodeKind::Element => self.element(id, depth),
-            NodeKind::Text => self.line(depth, &[&doc.content(id)]),
+            NodeKind::Text => {
+                self.line(depth, &[&escaped(&doc.content(id))]);
+            }
             NodeKind::Comment => {
                 self.line(depth, &["<!--", &doc.content(id), "-->"]);
             }
@@ -69,6 +90,9 @@ impl Pretty<'_> {
                     &["<?", doc.node_name(id), space, &data, "?>"],
                 );
             }
+            NodeKind::Doctype => {
+                self.line(depth, &[&to_xml(doc, id).unwrap_or_default()]);
+            }
             _ => {}
         }
     }
@@ -78,19 +102,21 @@ impl Pretty<'_> {
         let name = qname_of(doc, id);
         let mut tag = format!("<{name}");
         for (prefix, uri) in doc.namespaces(id) {
+            let uri = escaped_value(uri);
             tag += &match prefix {
                 Some(p) => format!(" xmlns:{p}=\"{uri}\""),
                 None => format!(" xmlns=\"{uri}\""),
             };
         }
         for a in doc.attributes(id) {
-            tag += &format!(" {}=\"{}\"", qname_of(doc, a), doc.content(a));
+            let value = escaped_value(&doc.content(a));
+            tag += &format!(" {}=\"{value}\"", qname_of(doc, a));
         }
         let kids: Vec<NodeId> = doc.children(id).collect();
         match kids[..] {
             [] => self.line(depth, &[&tag, "/>"]),
             [only] if doc.kind(only) == NodeKind::Text => {
-                let text = doc.content(only);
+                let text = escaped(&doc.content(only));
                 self.line(depth, &[&tag, ">", &text, "</", &name, ">"]);
             }
             _ => {
@@ -116,7 +142,14 @@ pub(super) fn toxml(
         }
         v => v.and_then(ExiPyVal::as_utf8),
     };
-    let xml = to_xml(&h.tree(), h.node)?;
+    let xml = if h.is_fragment(h.node) {
+        let doc = h.tree();
+        doc.children(h.node)
+            .map(|k| to_xml(&doc, k))
+            .collect::<Result<_, _>>()?
+    } else {
+        to_xml(&h.tree(), h.node)?
+    };
     let Some(encoding) = encoding else {
         return Ok(xml.into());
     };
@@ -142,7 +175,11 @@ pub(super) fn toprettyxml(
     if doc.kind(h.node) == NodeKind::Document {
         pretty.declaration(encoding);
     }
-    pretty.node(h.node, 0);
+    if h.is_fragment(h.node) {
+        doc.children(h.node).for_each(|k| pretty.node(k, 0));
+    } else {
+        pretty.node(h.node, 0);
+    }
     match encoding {
         Some(_) => ExiPyVal::bytes(pretty.out.into_bytes()),
         None => pretty.out.into(),

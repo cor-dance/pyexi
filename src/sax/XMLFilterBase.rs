@@ -107,6 +107,202 @@ fn forward<const N: usize>(
 
 const COUNT: &CStr = c"wrong argument count";
 
+static SET_DOCUMENT_LOCATOR_DOC: &CStr = c"setDocumentLocator(locator)
+
+Pass the event on to the content handler.
+
+>>> import exi.sax
+>>> class Handler(exi.sax.ContentHandler):
+...     def setDocumentLocator(self, locator):
+...         print(locator.getLineNumber())
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(Handler())
+>>> f.setDocumentLocator(exi.sax.Locator())
+-1
+";
+
+static START_DOCUMENT_DOC: &CStr = c"startDocument()
+
+Pass the event on to the content handler.
+
+>>> import exi.sax
+>>> class Handler(exi.sax.ContentHandler):
+...     def startDocument(self):
+...         print('start')
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(Handler())
+>>> f.startDocument()
+start
+";
+
+static END_DOCUMENT_DOC: &CStr = c"endDocument()
+
+Pass the event on to the content handler.
+
+>>> import io, exi.sax
+>>> buf = io.StringIO()
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
+>>> f.startElement('a', {})
+>>> f.endElement('a')
+>>> f.endDocument()
+>>> buf.getvalue()
+'<a/>'
+";
+
+static START_PREFIX_MAPPING_DOC: &CStr = cr#"startPrefixMapping(prefix, uri)
+
+Pass the event on to the content handler.
+
+>>> import io, exi.sax
+>>> buf = io.StringIO()
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
+>>> f.startPrefixMapping('p', 'urn:p')
+>>> f.startElementNS(('urn:p', 'a'), 'p:a', {})
+>>> f.endElementNS(('urn:p', 'a'), 'p:a')
+>>> f.endPrefixMapping('p')
+>>> f.endDocument()
+>>> buf.getvalue()
+'<p:a xmlns:p="urn:p"/>'
+"#;
+
+static END_PREFIX_MAPPING_DOC: &CStr = c"endPrefixMapping(prefix)
+
+Pass the event on to the content handler.
+
+>>> import exi.sax
+>>> class Handler(exi.sax.ContentHandler):
+...     def endPrefixMapping(self, prefix):
+...         print(prefix)
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(Handler())
+>>> f.endPrefixMapping('p')
+p
+";
+
+static START_ELEMENT_DOC: &CStr = cr#"startElement(name, attrs)
+
+Pass the event on to the content handler.
+
+>>> import io, exi.sax
+>>> buf = io.StringIO()
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
+>>> f.startElement('a', {'x': '1'})
+>>> f.endElement('a')
+>>> f.endDocument()
+>>> buf.getvalue()
+'<a x="1"/>'
+"#;
+
+static END_ELEMENT_DOC: &CStr = c"endElement(name)
+
+Pass the event on to the content handler.
+
+>>> import io, exi.sax
+>>> buf = io.StringIO()
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
+>>> f.startElement('a', {})
+>>> f.endElement('a')
+>>> f.endDocument()
+>>> buf.getvalue()
+'<a/>'
+";
+
+static START_ELEMENT_NS_DOC: &CStr = c"startElementNS(name, qname, attrs)
+
+Pass the event on to the content handler.
+
+>>> import io, exi.sax
+>>> buf = io.StringIO()
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
+>>> f.startElementNS((None, 'a'), 'a', {})
+>>> f.endElementNS((None, 'a'), 'a')
+>>> f.endDocument()
+>>> buf.getvalue()
+'<a/>'
+";
+
+static END_ELEMENT_NS_DOC: &CStr = c"endElementNS(name, qname)
+
+Pass the event on to the content handler.
+
+>>> import io, exi.sax
+>>> buf = io.StringIO()
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
+>>> f.startElementNS((None, 'a'), 'a', {})
+>>> f.endElementNS((None, 'a'), 'a')
+>>> f.endDocument()
+>>> buf.getvalue()
+'<a/>'
+";
+
+static CHARACTERS_DOC: &CStr = c"characters(content)
+
+Pass the event on to the content handler.
+
+>>> import io, exi.sax
+>>> buf = io.StringIO()
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
+>>> f.startElement('a', {})
+>>> f.characters('text')
+>>> f.endElement('a')
+>>> f.endDocument()
+>>> buf.getvalue()
+'<a>text</a>'
+";
+
+static IGNORABLE_WHITESPACE_DOC: &CStr = c"ignorableWhitespace(whitespace)
+
+Pass the event on to the content handler.
+
+>>> import io, exi.sax
+>>> buf = io.StringIO()
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
+>>> f.startElement('a', {})
+>>> f.ignorableWhitespace('  ')
+>>> f.endElement('a')
+>>> f.endDocument()
+>>> buf.getvalue()
+'<a>  </a>'
+";
+
+static PROCESSING_INSTRUCTION_DOC: &CStr = c"processingInstruction(target, data)
+
+Pass the event on to the content handler.
+
+>>> import io, exi.sax
+>>> buf = io.StringIO()
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
+>>> f.startElement('a', {})
+>>> f.processingInstruction('go', 'now')
+>>> f.endElement('a')
+>>> f.endDocument()
+>>> buf.getvalue()
+'<a><?go now?></a>'
+";
+
+static SKIPPED_ENTITY_DOC: &CStr = c"skippedEntity(name)
+
+Pass the event on to the content handler.
+
+>>> import exi.sax
+>>> class Handler(exi.sax.ContentHandler):
+...     def skippedEntity(self, name):
+...         print(name)
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setContentHandler(Handler())
+>>> f.skippedEntity('nbsp')
+nbsp
+";
+
 static METHODS: &[ExiPyMethodDef] = methods! {
     "getParent"(0) => |f: &FilterRepr, _| f.parent.get(), GET_PARENT_DOC;
     "setParent"(1) => |f: &FilterRepr, [parent]| {
@@ -115,43 +311,43 @@ static METHODS: &[ExiPyMethodDef] = methods! {
     "parse"(1) => parse, PARSE_DOC;
     "setDocumentLocator"(1, COUNT) => |f, args| {
         forward(f, c"setDocumentLocator", args)
-    }, c"Forward setDocumentLocator.";
+    }, SET_DOCUMENT_LOCATOR_DOC;
     "startDocument"(0, COUNT) => |f, args| {
         forward(f, c"startDocument", args)
-    }, c"Forward startDocument.";
+    }, START_DOCUMENT_DOC;
     "endDocument"(0, COUNT) => |f, args| {
         forward(f, c"endDocument", args)
-    }, c"Forward endDocument.";
+    }, END_DOCUMENT_DOC;
     "startPrefixMapping"(2, COUNT) => |f, args| {
         forward(f, c"startPrefixMapping", args)
-    }, c"Forward startPrefixMapping.";
+    }, START_PREFIX_MAPPING_DOC;
     "endPrefixMapping"(1, COUNT) => |f, args| {
         forward(f, c"endPrefixMapping", args)
-    }, c"Forward endPrefixMapping.";
+    }, END_PREFIX_MAPPING_DOC;
     "startElement"(2, COUNT) => |f, args| {
         forward(f, c"startElement", args)
-    }, c"Forward startElement.";
+    }, START_ELEMENT_DOC;
     "endElement"(1, COUNT) => |f, args| {
         forward(f, c"endElement", args)
-    }, c"Forward endElement.";
+    }, END_ELEMENT_DOC;
     "startElementNS"(3, COUNT) => |f, args| {
         forward(f, c"startElementNS", args)
-    }, c"Forward startElementNS.";
+    }, START_ELEMENT_NS_DOC;
     "endElementNS"(2, COUNT) => |f, args| {
         forward(f, c"endElementNS", args)
-    }, c"Forward endElementNS.";
+    }, END_ELEMENT_NS_DOC;
     "characters"(1, COUNT) => |f, args| {
         forward(f, c"characters", args)
-    }, c"Forward characters.";
+    }, CHARACTERS_DOC;
     "ignorableWhitespace"(1, COUNT) => |f, args| {
         forward(f, c"ignorableWhitespace", args)
-    }, c"Forward ignorableWhitespace.";
+    }, IGNORABLE_WHITESPACE_DOC;
     "processingInstruction"(2, COUNT) => |f, args| {
         forward(f, c"processingInstruction", args)
-    }, c"Forward processingInstruction.";
+    }, PROCESSING_INSTRUCTION_DOC;
     "skippedEntity"(1, COUNT) => |f, args| {
         forward(f, c"skippedEntity", args)
-    }, c"Forward skippedEntity.";
+    }, SKIPPED_ENTITY_DOC;
 };
 
 /// Type descriptor for `exi.sax.XMLFilterBase`.

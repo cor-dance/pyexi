@@ -54,15 +54,81 @@ fn messages(r: &State) -> PyResult {
     crate::sax::host::list(&messages)
 }
 
+static DOCUMENT_PROP_DOC: &CStr = cr#"The result as a new Document. None if the stylesheet made something else, such as a map.
+
+>>> import exi.xslt
+>>> sheet = exi.xslt.Stylesheet('''
+...     <xsl:stylesheet version="3.0"
+...         xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+...       <xsl:template name="main">
+...         <a><b/></a>
+...       </xsl:template>
+...     </xsl:stylesheet>''')
+>>> result = sheet.transform(template='main')
+>>> result.document.toxml()
+'<a><b/></a>'
+"#;
+
+static VALUE_PROP_DOC: &CStr =
+    cr#"The result as a list, as XPath.evaluate() returns it.
+
+>>> import exi.xslt
+>>> sheet = exi.xslt.Stylesheet('''
+...     <xsl:stylesheet version="3.0"
+...         xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+...       <xsl:template name="main">
+...         <a/>
+...       </xsl:template>
+...     </xsl:stylesheet>''')
+>>> result = sheet.transform(template='main')
+>>> [document] = result.value
+>>> document.documentElement.tagName
+'a'
+"#;
+
+static SECONDARY_PROP_DOC: &CStr =
+    cr#"A dict with a Result for each URI that xsl:result-document wrote to.
+
+>>> import exi.xslt
+>>> sheet = exi.xslt.Stylesheet('''
+...     <xsl:stylesheet version="3.0"
+...         xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+...       <xsl:template name="main">
+...         <a/>
+...         <xsl:result-document href="b.xml"><b/></xsl:result-document>
+...       </xsl:template>
+...     </xsl:stylesheet>''')
+>>> result = sheet.transform(template='main')
+>>> result.secondary['b.xml'].document.toxml()
+'<b/>'
+"#;
+
+static MESSAGES_PROP_DOC: &CStr =
+    cr#"A list of what xsl:message wrote, as str.
+
+>>> import exi.xslt
+>>> sheet = exi.xslt.Stylesheet('''
+...     <xsl:stylesheet version="3.0"
+...         xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+...       <xsl:template name="main">
+...         <xsl:message>working</xsl:message>
+...         <a/>
+...       </xsl:template>
+...     </xsl:stylesheet>''')
+>>> result = sheet.transform(template='main')
+>>> result.messages
+['working']
+"#;
+
 static PROPS: &[ExiPyPropDef] = props! {
     "document" => [|r: &State| r.document.as_ref().map(|d| d.wrap(d.node))],
-        c"The result as a new Document. None if the stylesheet made something else, such as a map.";
+        DOCUMENT_PROP_DOC;
     "value" => [value],
-        c"The result as a list, as XPath.evaluate() returns it.";
+        VALUE_PROP_DOC;
     "secondary" => [|r: &State| r.secondary.clone()],
-        c"A dict with a Result for each URI that xsl:result-document wrote to.";
+        SECONDARY_PROP_DOC;
     "messages" => [messages],
-        c"A list of what xsl:message wrote, as str.";
+        MESSAGES_PROP_DOC;
 };
 
 /// Type descriptor for `exi.xslt.Result`.

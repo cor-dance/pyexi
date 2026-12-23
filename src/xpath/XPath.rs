@@ -24,6 +24,8 @@ is for element names without one:
 >>> total = exi.xpath.XPath('sum(/a/b)', namespaces={'': 'urn:a'})
 >>> total.evaluate(doc)
 [3.0]
+>>> str(total)
+'<XPath "sum(/a/b)">'
 
 base_uri is what relative URIs in the expression start from.
 "#;

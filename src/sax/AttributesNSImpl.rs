@@ -17,6 +17,10 @@ Namespace-aware implementation of the SAX Attributes interface.
 >>> a = exi.sax.AttributesNSImpl({('urn:x', 'id'): '1'}, {('urn:x', 'id'): 'x:id'})
 >>> a[('urn:x', 'id')]
 '1'
+>>> len(a)
+1
+>>> ('urn:x', 'id') in a
+True
 >>> a.getValueByQName('x:id')
 '1'
 >>> a.getNameByQName('x:id')

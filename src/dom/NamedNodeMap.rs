@@ -226,13 +226,27 @@ fn view(h: &DomNodeHandle, method: &'static CStr) -> PyResult {
     call_method(&dict(items)?, method, &[])
 }
 
+static SET_NAMED_NS_DOC: &CStr = c"setNamedItemNS(attr)
+
+Add or replace an attribute, matched by namespace and local name.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a/>')
+>>> root = doc.documentElement
+>>> x = doc.createAttributeNS('urn:p', 'p:x')
+>>> x.value = '1'
+>>> _ = root.attributes.setNamedItemNS(x)
+>>> root.getAttributeNS('urn:p', 'x')
+'1'
+";
+
 static METHODS: &[ExiPyMethodDef] = methods! {
     "item"(1) => item, ITEM_DOC;
     "getNamedItem"(1) => get_attribute_node, GET_NAMED_DOC;
     "setNamedItem"(1) => set_attribute_node, SET_NAMED_DOC;
     "removeNamedItem"(1) => remove_named_item, REMOVE_NAMED_DOC;
     "getNamedItemNS"(2) => get_attribute_node_ns, GET_NAMED_NS_DOC;
-    "setNamedItemNS"(1) => set_attribute_node, SET_NAMED_DOC;
+    "setNamedItemNS"(1) => set_attribute_node, SET_NAMED_NS_DOC;
     "removeNamedItemNS"(2) => remove_named_item_ns, REMOVE_NAMED_NS_DOC;
     "keys"(0) => |h, _| view(h, c"keys"), KEYS_DOC;
     "items"(0) => |h, _| view(h, c"items"), ITEMS_DOC;

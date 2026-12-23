@@ -17,6 +17,8 @@ Represents an XML processing instruction (PI).
 'xml-stylesheet'
 >>> pi.data
 'href="a.css"'
+>>> str(pi)
+'<DOM PI: xml-stylesheet>'
 "#;
 
 fn set_target(h: &DomNodeHandle, target: &ExiPyVal) -> PyResult<()> {
@@ -24,11 +26,33 @@ fn set_target(h: &DomNodeHandle, target: &ExiPyVal) -> PyResult<()> {
     Ok(())
 }
 
+static TARGET_PROP_DOC: &CStr = c"Target of the processing instruction.
+
+>>> import exi.dom
+>>> pi = exi.dom.Document().createProcessingInstruction('go', 'now')
+>>> pi.target
+'go'
+>>> pi.target = 'stop'
+>>> pi.toxml()
+'<?stop now?>'
+";
+
+static DATA_PROP_DOC: &CStr = c"Data of the processing instruction.
+
+>>> import exi.dom
+>>> pi = exi.dom.Document().createProcessingInstruction('go', 'now')
+>>> pi.data
+'now'
+>>> pi.data = 'later'
+>>> pi.toxml()
+'<?go later?>'
+";
+
 static PROPS: &[ExiPyPropDef] = props! {
     "target" => [Node::own_name, set_target],
-        c"Target of the processing instruction.";
+        TARGET_PROP_DOC;
     "data" => [Text::data, Text::set_data],
-        c"Data of the processing instruction.";
+        DATA_PROP_DOC;
 };
 
 /// Type descriptor for `exi.dom.ProcessingInstruction`.

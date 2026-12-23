@@ -204,3 +204,44 @@ def test_properties_cannot_be_deleted():
         with pytest.raises(AttributeError):
             delattr(node, name)
     assert doc.documentElement.toxml() == '<a x="1">t<!--c--><?p d?></a>'
+
+
+def test_a_copied_fragment_is_a_fragment():
+    doc, other = dom.parseString("<a/>"), dom.parseString("<z/>")
+    fragment = doc.createDocumentFragment()
+    fragment.appendChild(doc.createElement("b"))
+    fragment.appendChild(doc.createTextNode("1 < 2"))
+    copies = [
+        fragment.cloneNode(True),
+        doc.importNode(fragment, True),
+        other.importNode(fragment, True),
+    ]
+    for copy in [fragment, *copies]:
+        assert isinstance(copy, dom.DocumentFragment)
+        assert copy.nodeType == dom.DOCUMENT_FRAGMENT_NODE
+        assert copy.localName is None
+        assert copy.toxml() == "<b/>1 &lt; 2"
+        assert "__fragment" not in copy.toprettyxml()
+    other.documentElement.appendChild(copies[2])
+    assert other.toxml() == "<z><b/>1 &lt; 2</z>"
+    assert fragment.cloneNode(False).childNodes.length == 0
+
+
+def test_toprettyxml_escapes():
+    text = (
+        '<!DOCTYPE a SYSTEM "a.dtd"><a xmlns:p="u&amp;v" '
+        'x="1 &lt; &quot;2&quot; &amp;&#10;&#9;">&lt;b/&gt; &amp;&#13;<b>'
+        "1 &lt; 2 ]]&gt;</b></a>"
+    )
+    doc = dom.parseString(text)
+    pretty = doc.toprettyxml(indent="", newl="")
+    assert dom.parseString(pretty).toxml() == doc.toxml()
+    assert "<!DOCTYPE a" in pretty
+    assert doc.documentElement.childNodes.length == 2
+
+
+def test_toxml_of_text():
+    text = dom.Document().createTextNode("1 < 2 & ]]>\r")
+    assert text.toxml() == "1 &lt; 2 &amp; ]]&gt;&#13;"
+    assert text.toxml(encoding="utf-8") == text.toxml().encode()
+    assert text.toprettyxml() == text.toxml() + "\n"

@@ -41,6 +41,8 @@ Base class for all DOM nodes.
 True
 >>> root.firstChild.nodeValue
 'hello'
+>>> str(root)
+'<DOM Element: a>'
 ";
 
 static HAS_CHILD_DOC: &CStr = c"hasChildNodes()
@@ -198,6 +200,9 @@ pub const fn subtype(
 
 /// `str(node)`.
 fn describe(h: &DomNodeHandle) -> String {
+    if h.is_fragment(h.node) {
+        return "<DOM DocumentFragment>".into();
+    }
     let d = h.tree();
     let name = d.node_name(h.node);
     match d.kind(h.node) {
@@ -311,6 +316,9 @@ fn name_part(
     h: &DomNodeHandle,
     part: impl for<'a> Fn(exi::Name<'a>) -> Option<&'a str>,
 ) -> Option<String> {
+    if h.is_fragment(h.node) {
+        return None;
+    }
     let doc = h.tree();
     doc.name(h.node).and_then(part).map(String::from)
 }
@@ -340,35 +348,185 @@ static METHODS: &[ExiPyMethodDef] = methods! {
     }, UNLINK_DOC;
 };
 
+static NODE_TYPE_PROP_DOC: &CStr = c"Integer constant identifying the type of this node.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a/>')
+>>> doc.nodeType == exi.dom.DOCUMENT_NODE
+True
+>>> doc.documentElement.nodeType == exi.dom.ELEMENT_NODE
+True
+";
+
+static NODE_NAME_PROP_DOC: &CStr = c"Name of this node, depending on its type.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a>text</a>')
+>>> doc.nodeName
+'#document'
+>>> doc.documentElement.nodeName
+'a'
+>>> doc.documentElement.firstChild.nodeName
+'#text'
+";
+
+static NODE_VALUE_PROP_DOC: &CStr = c"Value of this node, depending on its type.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a>one</a>')
+>>> doc.documentElement.nodeValue is None
+True
+>>> text = doc.documentElement.firstChild
+>>> text.nodeValue
+'one'
+>>> text.nodeValue = 'two'
+>>> doc.toxml()
+'<a>two</a>'
+";
+
+static PARENT_NODE_PROP_DOC: &CStr = c"Parent of this node, or None.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a><b/></a>')
+>>> b = doc.documentElement.firstChild
+>>> b.parentNode.tagName
+'a'
+>>> doc.parentNode is None
+True
+";
+
+static CHILD_NODES_PROP_DOC: &CStr = c"NodeList of all children of this node.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a><b/><c/></a>')
+>>> [child.tagName for child in doc.documentElement.childNodes]
+['b', 'c']
+";
+
+static FIRST_CHILD_PROP_DOC: &CStr = c"First child of this node, or None.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a><b/><c/></a>')
+>>> b = doc.documentElement.firstChild
+>>> b.tagName
+'b'
+>>> b.firstChild is None
+True
+";
+
+static LAST_CHILD_PROP_DOC: &CStr = c"Last child of this node, or None.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a><b/><c/></a>')
+>>> c = doc.documentElement.lastChild
+>>> c.tagName
+'c'
+>>> c.lastChild is None
+True
+";
+
+static PREVIOUS_SIBLING_PROP_DOC: &CStr = c"Node immediately preceding this node, or None.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a><b/><c/></a>')
+>>> c = doc.documentElement.lastChild
+>>> c.previousSibling.tagName
+'b'
+>>> c.previousSibling.previousSibling is None
+True
+";
+
+static NEXT_SIBLING_PROP_DOC: &CStr = c"Node immediately following this node, or None.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a><b/><c/></a>')
+>>> b = doc.documentElement.firstChild
+>>> b.nextSibling.tagName
+'c'
+>>> b.nextSibling.nextSibling is None
+True
+";
+
+static ATTRIBUTES_PROP_DOC: &CStr = cr#"NamedNodeMap of attributes for Element nodes, else None.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a x="1">text</a>')
+>>> doc.documentElement.attributes['x'].value
+'1'
+>>> doc.documentElement.firstChild.attributes is None
+True
+"#;
+
+static OWNER_DOCUMENT_PROP_DOC: &CStr = c"The Document object associated with this node.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a/>')
+>>> doc.documentElement.ownerDocument.isSameNode(doc)
+True
+>>> doc.ownerDocument is None
+True
+";
+
+static NAMESPACE_URI_PROP_DOC: &CStr = cr#"The namespace URI of this node, or None.
+
+>>> import exi.dom
+>>> exi.dom.parseString('<a xmlns="urn:a"/>').documentElement.namespaceURI
+'urn:a'
+>>> exi.dom.parseString('<a/>').documentElement.namespaceURI is None
+True
+"#;
+
+static PREFIX_PROP_DOC: &CStr = cr#"The namespace prefix of this node, or None.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<p:a xmlns:p="urn:p"><b/></p:a>')
+>>> root = doc.documentElement
+>>> root.prefix
+'p'
+>>> root.firstChild.prefix is None
+True
+"#;
+
+static LOCAL_NAME_PROP_DOC: &CStr = cr#"The local part of the qualified name of this node, or None.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<p:a xmlns:p="urn:p">text</p:a>')
+>>> root = doc.documentElement
+>>> root.localName
+'a'
+>>> root.firstChild.localName is None
+True
+"#;
+
 static PROPS: &[ExiPyPropDef] = props! {
     "nodeType" => [node_type],
-        c"Integer constant identifying the type of this node.";
-    "nodeName" => [node_name], c"Name of this node, depending on its type.";
+        NODE_TYPE_PROP_DOC;
+    "nodeName" => [node_name], NODE_NAME_PROP_DOC;
     "nodeValue" => [
         node_value, |h, v| set_content(h, v, c"nodeValue must be str")
-    ], c"Value of this node, depending on its type.";
+    ], NODE_VALUE_PROP_DOC;
     "parentNode" => [|h| linked(h, |d, n| d.parent(n))],
-        c"Parent of this node, or None.";
-    "childNodes" => [child_nodes], c"NodeList of all children of this node.";
+        PARENT_NODE_PROP_DOC;
+    "childNodes" => [child_nodes], CHILD_NODES_PROP_DOC;
     "firstChild" => [|h| linked(h, |d, n| d.first_child(n))],
-        c"First child of this node, or None.";
+        FIRST_CHILD_PROP_DOC;
     "lastChild" => [|h| linked(h, |d, n| d.last_child(n))],
-        c"Last child of this node, or None.";
+        LAST_CHILD_PROP_DOC;
     "previousSibling" => [|h| linked(h, |d, n| d.prev_sibling(n))],
-        c"Node immediately preceding this node, or None.";
+        PREVIOUS_SIBLING_PROP_DOC;
     "nextSibling" => [|h| linked(h, |d, n| d.next_sibling(n))],
-        c"Node immediately following this node, or None.";
+        NEXT_SIBLING_PROP_DOC;
     "attributes" => [attributes],
-        c"NamedNodeMap of attributes for Element nodes, else None.";
+        ATTRIBUTES_PROP_DOC;
     "ownerDocument" => [|h| linked(h, |d, n| {
         Some(d.document_node()).filter(|&doc| doc != n)
-    })], c"The Document object associated with this node.";
+    })], OWNER_DOCUMENT_PROP_DOC;
     "namespaceURI" => [|h| name_part(h, |n| filled(Some(n.uri())))],
-        c"The namespace URI of this node, or None.";
+        NAMESPACE_URI_PROP_DOC;
     "prefix" => [|h| name_part(h, |n| filled(n.prefix()))],
-        c"The namespace prefix of this node, or None.";
+        PREFIX_PROP_DOC;
     "localName" => [|h| name_part(h, |n| Some(n.local_name()))],
-        c"The local part of the qualified name of this node, or None.";
+        LOCAL_NAME_PROP_DOC;
 };
 
 /// Type descriptor for `exi.dom.Node`.

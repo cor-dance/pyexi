@@ -101,6 +101,9 @@ pub(super) fn clone_node(
 ) -> PyResult {
     let deep = deep.flag(c"deep must be a bool")?;
     let copy = h.tree_mut().copy(h.node, deep)?;
+    if h.is_fragment(h.node) {
+        h.doc.borrow_mut().mark_fragment(copy);
+    }
     Ok(h.wrap(copy))
 }
 

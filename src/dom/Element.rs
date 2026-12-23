@@ -23,6 +23,8 @@ Represents an element in a DOM Document.
 '1'
 >>> el.getElementsByTagName('name')[0].firstChild.data
 'Widget'
+>>> str(el)
+'<DOM Element: item>'
 "#;
 
 static GET_ATTR_DOC: &CStr = cr#"getAttribute(name)
@@ -356,6 +358,20 @@ pub(super) fn get_elements_by_tag_name_ns(
     }))
 }
 
+static SET_ATTR_NODE_NS_DOC: &CStr = c"setAttributeNodeNS(attr)
+
+Add or replace an attribute, matched by namespace and local name.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a/>')
+>>> root = doc.documentElement
+>>> x = doc.createAttributeNS('urn:p', 'p:x')
+>>> x.value = '1'
+>>> _ = root.setAttributeNodeNS(x)
+>>> root.getAttributeNS('urn:p', 'x')
+'1'
+";
+
 static METHODS: &[ExiPyMethodDef] = methods! {
     "getAttribute"(1) => get_attribute, GET_ATTR_DOC;
     "setAttribute"(2) => set_attribute, SET_ATTR_DOC;
@@ -373,17 +389,25 @@ static METHODS: &[ExiPyMethodDef] = methods! {
     "setAttributeNode"(1) => set_attribute_node, SET_ATTR_NODE_DOC;
     "removeAttributeNode"(1) => remove_attribute_node, REMOVE_ATTR_NODE_DOC;
     "getAttributeNodeNS"(2) => get_attribute_node_ns, GET_ATTR_NODE_NS_DOC;
-    "setAttributeNodeNS"(1) => set_attribute_node, SET_ATTR_NODE_DOC;
+    "setAttributeNodeNS"(1) => set_attribute_node, SET_ATTR_NODE_NS_DOC;
     "getElementsByTagName"(1) => get_elements_by_tag_name, GET_ELEMS_DOC;
     "getElementsByTagNameNS"(2) => get_elements_by_tag_name_ns, GET_ELEMS_NS_DOC;
     "setIdAttribute"(1) => ignore, SET_ID_DOC;
     "setIdAttributeNS"(2) => ignore, SET_ID_NS_DOC;
 };
 
+static TAG_NAME_PROP_DOC: &CStr = cr#"Qualified tag name of the element.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<p:a xmlns:p="urn:p"/>')
+>>> doc.documentElement.tagName
+'p:a'
+"#;
+
 static PROPS: &[ExiPyPropDef] = props! {
     "tagName" => [
         |h: &DomNodeHandle| qname_of(&h.tree(), h.node)
-    ], c"Qualified tag name of the element.";
+    ], TAG_NAME_PROP_DOC;
 };
 
 /// Type descriptor for `exi.dom.Element`.

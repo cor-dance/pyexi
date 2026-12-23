@@ -12,6 +12,10 @@ Lightweight container for a fragment of a DOM tree.
 >>> frag = doc.createDocumentFragment()
 >>> _ = frag.appendChild(doc.createElement('a'))
 >>> _ = frag.appendChild(doc.createElement('b'))
+>>> frag.toxml()
+'<a/><b/>'
+>>> str(frag)
+'<DOM DocumentFragment>'
 >>> _ = doc.documentElement.appendChild(frag)
 >>> doc.toxml()
 '<root><a/><b/></root>'

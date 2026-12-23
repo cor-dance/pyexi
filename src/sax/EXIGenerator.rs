@@ -56,31 +56,214 @@ fn new(
     Ok(ExiPyVal::object(Shared::new(generator), &TYPE_DEF))
 }
 
+static START_DOCUMENT_DOC: &CStr = c"startDocument()
+
+Do nothing: the first element writes the EXI header.
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out)
+>>> g.startDocument()
+>>> out.getvalue()
+b''
+>>> g.startElement('a', {})
+>>> g.endElement('a')
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<a/>'
+";
+
+static END_DOCUMENT_DOC: &CStr = c"endDocument()
+
+Finish the document and write what is left.
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out)
+>>> g.startElement('a', {})
+>>> g.endElement('a')
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<a/>'
+";
+
+static START_PREFIX_MAPPING_DOC: &CStr = cr#"startPrefixMapping(prefix, uri)
+
+Declare a prefix for the next element.
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out, preserve=['prefixes'])
+>>> g.startPrefixMapping('p', 'urn:p')
+>>> g.startElementNS(('urn:p', 'a'), 'p:a', {})
+>>> g.endElementNS(('urn:p', 'a'), 'p:a')
+>>> g.endPrefixMapping('p')
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<p:a xmlns:p="urn:p"/>'
+"#;
+
+static END_PREFIX_MAPPING_DOC: &CStr = cr#"endPrefixMapping(prefix)
+
+Do nothing: a declaration ends with its element.
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out, preserve=['prefixes'])
+>>> g.startPrefixMapping('p', 'urn:p')
+>>> g.startElementNS(('urn:p', 'a'), 'p:a', {})
+>>> g.endElementNS(('urn:p', 'a'), 'p:a')
+>>> g.endPrefixMapping('p')
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<p:a xmlns:p="urn:p"/>'
+"#;
+
+static START_ELEMENT_DOC: &CStr = cr#"startElement(name, attrs)
+
+Write the start of an element.
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out)
+>>> g.startElement('a', {'x': '1'})
+>>> g.endElement('a')
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<a x="1"/>'
+"#;
+
+static END_ELEMENT_DOC: &CStr = c"endElement(name)
+
+Write the end of an element.
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out)
+>>> g.startElement('a', {})
+>>> g.startElement('b', {})
+>>> g.endElement('b')
+>>> g.startElement('c', {})
+>>> g.endElement('c')
+>>> g.endElement('a')
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<a><b/><c/></a>'
+";
+
+static START_ELEMENT_NS_DOC: &CStr = cr#"startElementNS(name, qname, attrs)
+
+Write the start of an element, with name as (uri, localname).
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out)
+>>> g.startElementNS(('urn:p', 'a'), None, {(None, 'x'): '1'})
+>>> g.endElementNS(('urn:p', 'a'), None)
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<a xmlns="urn:p" x="1"/>'
+"#;
+
+static END_ELEMENT_NS_DOC: &CStr = cr#"endElementNS(name, qname)
+
+Write the end of an element.
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out)
+>>> g.startElementNS(('urn:p', 'a'), None, {})
+>>> g.endElementNS(('urn:p', 'a'), None)
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<a xmlns="urn:p"/>'
+"#;
+
+static CHARACTERS_DOC: &CStr = c"characters(content)
+
+Write character data.
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out)
+>>> g.startElement('a', {})
+>>> g.characters('1 < 2')
+>>> g.endElement('a')
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<a>1 &lt; 2</a>'
+";
+
+static IGNORABLE_WHITESPACE_DOC: &CStr = c"ignorableWhitespace(whitespace)
+
+Write whitespace.
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out)
+>>> g.startElement('a', {})
+>>> g.ignorableWhitespace('  ')
+>>> g.endElement('a')
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<a>  </a>'
+";
+
+static PROCESSING_INSTRUCTION_DOC: &CStr = c"processingInstruction(target, data)
+
+Write a processing instruction, if preserve has 'pis'.
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out, preserve=['pis'])
+>>> g.startElement('a', {})
+>>> g.processingInstruction('go', 'now')
+>>> g.endElement('a')
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<a><?go now?></a>'
+";
+
+static COMMENT_DOC: &CStr = c"comment(content)
+
+Write a comment, if preserve has 'comments'.
+
+>>> import io, exi.dom, exi.sax
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out, preserve=['comments'])
+>>> g.startElement('a', {})
+>>> g.comment('note')
+>>> g.endElement('a')
+>>> g.endDocument()
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<a><!--note--></a>'
+";
+
 static METHODS: &[ExiPyMethodDef] = methods! {
     "startDocument"(0) => ignore,
-        c"startDocument()\n\nDo nothing: the first element writes the EXI header.";
+        START_DOCUMENT_DOC;
     "endDocument"(0) => |g: &Shared, _| g.with(|g| g.end_document()),
-        c"endDocument()\n\nFinish the document and write what is left.";
+        END_DOCUMENT_DOC;
     "startPrefixMapping"(2) => |g: &Shared, a| g.with(|g| g.start_prefix_mapping(a)),
-        c"startPrefixMapping(prefix, uri)\n\nDeclare a prefix for the next element.";
+        START_PREFIX_MAPPING_DOC;
     "endPrefixMapping"(1) => ignore,
-        c"endPrefixMapping(prefix)\n\nDo nothing: a declaration ends with its element.";
+        END_PREFIX_MAPPING_DOC;
     "startElement"(2) => |g: &Shared, a| g.with(|g| g.start_element(a)),
-        c"startElement(name, attrs)\n\nWrite the start of an element.";
+        START_ELEMENT_DOC;
     "endElement"(1) => |g: &Shared, _| g.with(|g| g.end_element()),
-        c"endElement(name)\n\nWrite the end of an element.";
+        END_ELEMENT_DOC;
     "startElementNS"(3) => |g: &Shared, a| g.with(|g| g.start_element_ns(a)),
-        c"startElementNS(name, qname, attrs)\n\nWrite the start of an element, with name as (uri, localname).";
+        START_ELEMENT_NS_DOC;
     "endElementNS"(2) => |g: &Shared, _| g.with(|g| g.end_element()),
-        c"endElementNS(name, qname)\n\nWrite the end of an element.";
+        END_ELEMENT_NS_DOC;
     "characters"(1) => |g: &Shared, a| g.with(|g| g.characters(a)),
-        c"characters(content)\n\nWrite character data.";
+        CHARACTERS_DOC;
     "ignorableWhitespace"(1) => |g: &Shared, a| g.with(|g| g.characters(a)),
-        c"ignorableWhitespace(whitespace)\n\nWrite whitespace.";
+        IGNORABLE_WHITESPACE_DOC;
     "processingInstruction"(2) => |g: &Shared, a| g.with(|g| g.processing_instruction(a)),
-        c"processingInstruction(target, data)\n\nWrite a processing instruction, if preserve has 'pis'.";
+        PROCESSING_INSTRUCTION_DOC;
     "comment"(1) => |g: &Shared, a| g.with(|g| g.comment(a)),
-        c"comment(content)\n\nWrite a comment, if preserve has 'comments'.";
+        COMMENT_DOC;
 };
 
 /// Type descriptor for `exi.sax.EXIGenerator`.

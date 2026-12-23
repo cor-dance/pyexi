@@ -18,6 +18,8 @@ Represents the DOCTYPE declaration of a Document.
 'html'
 >>> dt.publicId
 '-//W3C//DTD HTML'
+>>> str(dt)
+'<DOM DocumentType: html>'
 ";
 
 /// The public and system identifiers, `None` when empty.
@@ -44,12 +46,35 @@ fn system_id(h: &DomNodeHandle) -> Option<String> {
     system
 }
 
+static NAME_PROP_DOC: &CStr = c"Name of the DTD.
+
+>>> import exi.dom
+>>> exi.dom.parseString('<!DOCTYPE a><a/>').doctype.name
+'a'
+";
+
+static PUBLIC_ID_PROP_DOC: &CStr = cr#"Public identifier of the external subset, or None.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<!DOCTYPE a PUBLIC "p" "a.dtd"><a/>')
+>>> doc.doctype.publicId
+'p'
+"#;
+
+static SYSTEM_ID_PROP_DOC: &CStr = cr#"System identifier of the external subset, or None.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<!DOCTYPE a SYSTEM "a.dtd"><a/>')
+>>> doc.doctype.systemId
+'a.dtd'
+"#;
+
 static PROPS: &[ExiPyPropDef] = props! {
-    "name" => [Node::own_name], c"Name of the DTD.";
+    "name" => [Node::own_name], NAME_PROP_DOC;
     "publicId" => [public_id],
-        c"Public identifier of the external subset, or None.";
+        PUBLIC_ID_PROP_DOC;
     "systemId" => [system_id],
-        c"System identifier of the external subset, or None.";
+        SYSTEM_ID_PROP_DOC;
 };
 
 /// Type descriptor for `exi.dom.DocumentType`.

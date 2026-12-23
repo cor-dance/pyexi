@@ -24,6 +24,8 @@ A compiled XQuery 4.0 query. Its prolog declares the variables it takes:
 >>> twice = exi.xquery.XQuery('declare variable $n external; $n * 2')
 >>> twice.evaluate(variables={'n': 21})
 [42]
+>>> str(exi.xquery.XQuery('1 + 1'))
+'<XQuery "1 + 1">'
 
 modules is a dict of the library modules that the query may import, by
 namespace:
