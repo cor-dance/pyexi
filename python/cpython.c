@@ -556,6 +556,33 @@ static int generic_contains(exi_py_Object *self, PyObject *key) {
     return res.val.int_val != 0 ? 1 : 0;
 }
 
+static PyObject *generic_richcompare(exi_py_Object *self, PyObject *other, int op) {
+    if ((op != Py_EQ && op != Py_NE) || self->def == NULL || self->def->eq_fn == NULL) {
+        Py_RETURN_NOTIMPLEMENTED;
+    }
+    ExiPyVal o;
+    if (py_to_val(other, &o) < 0) {
+        PyErr_Clear();
+        Py_RETURN_NOTIMPLEMENTED;
+    }
+    ExiPyResult res = self->def->eq_fn(self->handle, &o);
+    if (res.err != EXI_PY_OK) {
+        set_py_error(res.err, res.msg);
+        return NULL;
+    }
+    if (res.val.int_val == 0) {
+        /* The other object may know better. If not, they differ. */
+        Py_RETURN_NOTIMPLEMENTED;
+    }
+    return PyBool_FromLong(op == Py_EQ);
+}
+
+static Py_hash_t generic_hash(exi_py_Object *self) {
+    Py_hash_t hash = (Py_hash_t)self->def->hash_fn(self->handle);
+    /* -1 means an error to Python. */
+    return hash == -1 ? -2 : hash;
+}
+
 static PyObject *generic_sq_item(exi_py_Object *self, Py_ssize_t index) {
     ExiPyVal k = {.tag = EXI_PY_VAL_INT, .int_val = (ptrdiff_t)index};
     return result_to_py(self->def->getitem_fn(self->handle, &k));
@@ -764,7 +791,7 @@ static PyTypeObject *build_type(const ExiPyTypeDef *def) {
         return py_type;
     }
 
-    PyType_Slot slots[20];
+    PyType_Slot slots[24];
     size_t n = 0;
 
     if (def->doc != NULL) {
@@ -795,6 +822,10 @@ static PyTypeObject *build_type(const ExiPyTypeDef *def) {
     }
     if (def->contains_fn != NULL) {
         slots[n++] = (PyType_Slot){Py_sq_contains, (void *)generic_contains};
+    }
+    if (def->eq_fn != NULL && def->hash_fn != NULL) {
+        slots[n++] = (PyType_Slot){Py_tp_richcompare, (void *)generic_richcompare};
+        slots[n++] = (PyType_Slot){Py_tp_hash, (void *)generic_hash};
     }
     if (def->getitem_fn != NULL) {
         slots[n++] = (PyType_Slot){Py_sq_item, (void *)generic_sq_item};

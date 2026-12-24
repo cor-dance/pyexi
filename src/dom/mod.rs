@@ -6,10 +6,13 @@ use exi::grammar::Grammars;
 use exi::strings::GlobalStrings;
 use exi::xml::{XmlConfig, XmlReader};
 use exi::{
-    EventSource, Options, Preserve, Reader, ReaderConfig, Writer, WriterConfig,
+    Event, EventSink, EventSource, Options, Preserve, Reader, ReaderConfig,
+    Status, Writer, WriterConfig,
 };
 
-use crate::codec::{is_exi, load_grammar_set, pump, schema_arg};
+use crate::codec::{
+    end_of, is_exi, leftover, load_grammar_set, pump, schema_arg,
+};
 use crate::ffi::{
     ExiPyConstDef, ExiPyMethodDef, ExiPyModuleDef, ExiPyTypePtr,
 };
@@ -77,17 +80,37 @@ Return a DOMImplementation object.
 True
 ";
 
+/// A tree that knows when its document has ended.
+struct Tree {
+    tree: DocumentBuilder<'static>,
+    ended: bool,
+}
+
+impl EventSink for Tree {
+    fn event(&mut self, event: &Event<'_>) -> exi::Result<()> {
+        self.ended = matches!(event, Event::EndDocument);
+        self.tree.event(event)
+    }
+}
+
 pub(crate) fn read_exi(
     strings: &'static GlobalStrings,
     grammars: &Grammars<'_>,
     bytes: &[u8],
 ) -> exi::Result<ExiDocument<'static>> {
     let mut r: Reader = Reader::new(ReaderConfig::new(grammars))?;
-    let mut tree = DocumentBuilder::new(strings);
+    let mut tree = Tree { tree: DocumentBuilder::new(strings), ended: false };
     pump(&mut r, bytes, Reader::feed, Reader::end_input, |r| {
-        r.drain(&mut tree)
+        match r.drain(&mut tree)? {
+            // More input than the document has.
+            Status::NeedInput if tree.ended => Err(leftover(end_of(r))),
+            status => Ok(status),
+        }
     })?;
-    tree.finish()
+    match end_of(&r) {
+        end if end < bytes.len() as u64 => Err(leftover(end)),
+        _ => tree.tree.finish(),
+    }
 }
 
 /// Encodes XML text with a schema, so that its values get their types.

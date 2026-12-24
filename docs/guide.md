@@ -101,7 +101,7 @@ exi.dom.ValidationErr: Unencodable: no production for this element here
 ```
 
 On a connection, send the length before each message. One `parseString`
-or parser reads one message:
+or parser reads one message, and more input than that is an error:
 
 ```pycon
 >>> import io, struct

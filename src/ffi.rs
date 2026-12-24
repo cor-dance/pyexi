@@ -125,6 +125,9 @@ pub struct ExiPyTypeDef {
     pub contains_fn: Option<ExiPyContainsFn>,
     pub getitem_fn: Option<ExiPyGetItemFn>,
     pub setitem_fn: Option<ExiPySetItemFn>,
+    /// `==`. A type that has it needs `hash_fn` too.
+    pub eq_fn: Option<ExiPyContainsFn>,
+    pub hash_fn: Option<ExiPyLenFn>,
     pub methods: *const ExiPyMethodDef,
     pub props: *const ExiPyPropDef,
     pub base_type: *const ExiPyTypeDef,
@@ -156,6 +159,8 @@ impl ExiPyTypeDef {
             contains_fn: None,
             getitem_fn: None,
             setitem_fn: None,
+            eq_fn: None,
+            hash_fn: None,
             methods: ptr::null(),
             props: ptr::null(),
             base_type: ptr::null(),

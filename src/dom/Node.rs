@@ -1,6 +1,9 @@
 use alloc::format;
+use alloc::rc::Rc;
 use alloc::string::String;
 use core::ffi::CStr;
+use core::hash::{Hash, Hasher};
+use std::hash::DefaultHasher;
 
 use exi::dom::{Document as ExiDocument, NodeId, NodeKind};
 
@@ -43,6 +46,14 @@ True
 'hello'
 >>> str(root)
 '<DOM Element: a>'
+
+Two objects for the same node are equal, so nodes work in sets and as dict
+keys. Nodes with the same content are not equal:
+
+>>> root == doc.documentElement
+True
+>>> root == exi.dom.parseString('<a>hello</a>').documentElement
+False
 ";
 
 static HAS_CHILD_DOC: &CStr = c"hasChildNodes()
@@ -193,6 +204,8 @@ pub const fn subtype(
     ExiPyTypeDef {
         free_fn: Some(free::<DomNodeHandle>),
         str_fn: getter!(describe),
+        eq_fn: lookup!(is_same),
+        hash_fn: length!(hash),
         base_type: &TYPE_DEF,
         ..ExiPyTypeDef::new(name, full_name, doc)
     }
@@ -235,9 +248,23 @@ pub(super) fn node_arg<'a>(
 }
 
 fn is_same_node(h: &DomNodeHandle, [other]: &[ExiPyVal; 1]) -> bool {
+    is_same(h, other)
+}
+
+/// `node == other`. Python objects for a node come and go, so they are
+/// equal when the node is the same.
+fn is_same(h: &DomNodeHandle, other: &ExiPyVal) -> bool {
     node_arg(other, c"").is_ok_and(|other| {
-        alloc::rc::Rc::ptr_eq(&h.doc, &other.doc) && h.node == other.node
+        Rc::ptr_eq(&h.doc, &other.doc) && h.node == other.node
     })
+}
+
+/// `hash(node)`, which fits [`is_same`] and outlives any change to the
+/// node.
+fn hash(h: &DomNodeHandle) -> isize {
+    let mut hasher = DefaultHasher::new();
+    (Rc::as_ptr(&h.doc).addr(), h.node).hash(&mut hasher);
+    hasher.finish() as isize
 }
 
 /// The target of a processing instruction or the name of a doctype.

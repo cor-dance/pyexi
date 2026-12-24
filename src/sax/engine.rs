@@ -11,7 +11,7 @@ use exi::header::{Sniff, sniff};
 use exi::xml::{XmlConfig, XmlReader};
 use exi::{OwnedEvent, OwnedValue, Reader, ReaderConfig, Step};
 
-use crate::codec::{OwnGrammars, lexical};
+use crate::codec::{OwnGrammars, end_of, leftover, lexical};
 use crate::value::{ExiPyErr, ExiPyVal, PyError, PyResult};
 
 use super::Locator::LocatorState;
@@ -47,6 +47,11 @@ pub(super) struct ParserEngine {
     /// The qualified names of the open elements. EXI does not always
     /// keep a prefix, so an end tag repeats what the start tag had.
     open: Vec<String>,
+    /// How many bytes the reader took.
+    fed: u64,
+    /// How many of them the document takes, once an EXI document has
+    /// ended.
+    end: Option<u64>,
     /// The input has an error. Nothing more can be read.
     failed: bool,
 }
@@ -59,6 +64,8 @@ impl ParserEngine {
             pending: None,
             scope: Scope::default(),
             open: Vec::new(),
+            fed: 0,
+            end: None,
             failed: false,
         }
     }
@@ -101,10 +108,23 @@ impl ParserEngine {
 
     /// Feeds what fits and returns how much that was.
     fn feed(&mut self, data: &[u8]) -> usize {
-        match &mut self.input {
+        let n = match &mut self.input {
             Input::Unknown(_) => 0,
             Input::Xml(reader) => reader.feed(data),
             Input::Exi(reader) => reader.feed(data),
+        };
+        self.fed += n as u64;
+        n
+    }
+
+    /// Refuses input after the document, `rest` too. `XmlReader` does
+    /// that itself.
+    fn check_end(&self, rest: &[u8]) -> exi::Result<()> {
+        match self.end {
+            Some(end) if self.fed + rest.len() as u64 > end => {
+                Err(leftover(end))
+            }
+            _ => Ok(()),
         }
     }
 
@@ -234,13 +254,26 @@ impl<'a> Run<'a> {
             }
             let event = match engine.next() {
                 Ok(Next::Event(event)) => event,
-                Ok(Next::NeedInput) if data.is_empty() && !eof => {
-                    return Ok(());
+                Ok(next) => {
+                    let ended = matches!(next, Next::End);
+                    if ended {
+                        self.flush_pending()?;
+                    }
+                    if let Err(e) = self.engine.check_end(data) {
+                        return self.fatal_error(e);
+                    }
+                    if ended || (data.is_empty() && !eof) {
+                        return Ok(());
+                    }
+                    continue;
                 }
-                Ok(Next::NeedInput) => continue,
-                Ok(Next::End) => return self.flush_pending(),
                 Err(e) => return self.fatal_error(e),
             };
+            if let (OwnedEvent::EndDocument, Input::Exi(reader)) =
+                (&event, &engine.input)
+            {
+                engine.end = Some(end_of(reader));
+            }
             match self.dispatch(event) {
                 Err(Failed::Input(e)) => return self.fatal_error(e),
                 Err(Failed::Python(e)) => return Err(e),

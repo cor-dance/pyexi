@@ -14,7 +14,10 @@ use core::ffi::CStr;
 use exi::grammar::{GrammarSet, Grammars};
 use exi::header::{Sniff, sniff};
 use exi::strings::{GlobalConfig, GlobalStrings};
-use exi::{Coding, EventSource, Options, Preserve, Status, Value};
+use exi::{
+    Coding, ErrorKind, EventSource, Options, Position, Preserve, Reader,
+    Status, Value,
+};
 
 use crate::sax::host::{HostRef, list_foreach};
 use crate::value::{ExiPyVal, ExiPyValTag, PyError, PyResult};
@@ -126,6 +129,22 @@ pub fn pump<R: EventSource>(
     }
 }
 
+/// How many bytes an EXI document takes. Call this right after its last
+/// event, because the reader then drops what follows. The bits that
+/// fill the last byte belong to the document.
+pub fn end_of<const N: usize>(reader: &Reader<'_, N>) -> u64 {
+    let at = reader.position();
+    at.byte + u64::from(at.bit > 0)
+}
+
+/// Input after the end of an EXI document, at `byte`. To drop it, as
+/// the reader does, would lose a second message without a word.
+pub fn leftover(byte: u64) -> exi::Error {
+    let msg = "input after the end of the document";
+    let at = Position { byte, ..Position::default() };
+    exi::Error::new(ErrorKind::Grammar, msg).at(at)
+}
+
 /// The lexical form of a value.
 pub fn lexical(value: &Value<'_>) -> exi::Result<String> {
     if let Value::Str(s) = value {
@@ -135,7 +154,7 @@ pub fn lexical(value: &Value<'_>) -> exi::Result<String> {
     loop {
         match value.write_lexical(&mut buf) {
             Ok(text) => return Ok(text.into()),
-            Err(e) if e.kind() == exi::ErrorKind::BufferFull => {
+            Err(e) if e.kind() == ErrorKind::BufferFull => {
                 buf = alloc::vec![0; buf.len() * 4];
             }
             Err(e) => return Err(e),

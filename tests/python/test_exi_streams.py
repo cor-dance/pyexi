@@ -339,3 +339,25 @@ def test_write_cannot_use_its_generator(make):
         generator.startElement("a", {})
         generator.endElement("a")
         generator.endDocument()
+
+
+@pytest.mark.parametrize("coding", CODINGS)
+@pytest.mark.parametrize("size", [1, 3, 700])
+def test_input_after_a_document_is_an_error(coding, size):
+    text = "<m>" + "".join(f"<i>{i}</i>" for i in range(size)) + "</m>"
+    message = dom.parseString(text).toexi(coding=coding)
+    assert dom.parseString(message).toxml() == text
+    for rest in (message, b"\0", b"junk" * 3000):
+        with pytest.raises(dom.DOMException, match="input after the end"):
+            dom.parseString(message + rest)
+        for step in (7, 100, len(message), 100_000):
+            data = message + rest
+            parser = sax.IncrementalParser()
+            with pytest.raises(sax.SAXParseException, match="after the end"):
+                for i in range(0, len(data), step):
+                    parser.feed(data[i:i + step])
+                parser.close()
+            # reset() makes the parser ready for the next document.
+            parser.reset()
+            parser.feed(message)
+            parser.close()

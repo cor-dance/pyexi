@@ -145,6 +145,8 @@ struct ExiPyTypeDef {
     ExiPyContainsFn contains_fn;
     ExiPyGetItemFn getitem_fn;
     ExiPySetItemFn setitem_fn;
+    ExiPyContainsFn eq_fn;
+    ExiPyLenFn hash_fn;
     const ExiPyMethodDef *methods;
     const ExiPyPropDef *props;
     const ExiPyTypeDef *base_type;

@@ -245,3 +245,29 @@ def test_toxml_of_text():
     assert text.toxml() == "1 &lt; 2 &amp; ]]&gt;&#13;"
     assert text.toxml(encoding="utf-8") == text.toxml().encode()
     assert text.toprettyxml() == text.toxml() + "\n"
+
+
+def test_nodes_are_equal_when_they_are_the_same_node():
+    doc = dom.parseString("<a><b/><b/></a>")
+    root = doc.documentElement
+    first, second = root.childNodes
+    assert root == doc.documentElement == first.parentNode
+    assert doc == root.ownerDocument
+    assert first in root.childNodes and first in [second, first]
+    assert first != second and not first != root.firstChild
+    assert len({first, second, root.firstChild, root.lastChild}) == 2
+    assert first != dom.parseString("<a><b/></a>").documentElement.firstChild
+    assert root != "a" and root != None and root != object()  # noqa: E711
+    with pytest.raises(TypeError):
+        first < second
+
+
+def test_the_hash_of_a_node_outlives_changes():
+    doc = dom.parseString("<a><b/></a>")
+    node = doc.documentElement.firstChild
+    seen = {node: "b"}
+    node.setAttribute("x", "1")
+    doc.documentElement.removeChild(node)
+    assert seen[node] == "b"
+    assert doc.documentElement.appendChild(node) == node
+    assert seen[doc.documentElement.firstChild] == "b"
