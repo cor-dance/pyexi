@@ -60,6 +60,14 @@ def test_sequences_and_arrays():
     assert exp == 1000
 
 
+def test_jnodes():
+    assert xpath.evaluate("/a/b", {"a": {"b": 42}}) == [42]
+    assert xpath.evaluate('jtree(map { "a": 1 })') == [{"a": 1}]
+    assert xpath.evaluate(
+        'jtree(map { "a": (), "b": (1, 2) })/(a, b)'
+    ) == [None, [1, 2]]
+
+
 def test_other_atomic_types():
     assert xpath.evaluate("xs:date('2026-12-21')") == ["2026-12-21"]
     assert xpath.evaluate("xs:hexBinary('00FF')") == [b"\x00\xff"]

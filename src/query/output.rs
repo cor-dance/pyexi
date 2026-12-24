@@ -82,7 +82,8 @@ impl<'a, 'd> Exporter<'a, 'd> {
         seq.iter().map(|item| self.item(item)).collect()
     }
 
-    /// A value inside a map or an array: `None`, the item, or a list.
+    /// A value inside a map, an array or a JNode: `None`, the item, or
+    /// a list.
     fn value(&mut self, seq: &Sequence) -> Result<Out> {
         let mut items = self.sequence(seq)?;
         Ok(match items.len() {
@@ -117,6 +118,7 @@ impl<'a, 'd> Exporter<'a, 'd> {
                         .collect::<Result<_>>()?,
                 )
             }
+            Item::JNode(node) => self.value(node.value())?,
             Item::Function(_) => {
                 return Err(Error::new(
                     ErrorCode::Foty0013,

@@ -18,6 +18,7 @@
 //! | sequence | `list` |
 //! | array | `list` inside the `list` |
 //! | map | `dict` |
+//! | JNode | its value |
 //!
 //! No Python code runs while a query does: it could change a tree that
 //! the query is reading.
