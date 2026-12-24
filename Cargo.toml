@@ -13,9 +13,9 @@ repository = "https://github.com/cor-dance/pyexi"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-exi = { version = "0.3.0", default-features = false, features = ["std", "dom", "xml", "xsd", "exig", "bit-packed", "compression"] }
+exi = { version = "0.4.0", default-features = false, features = ["std", "dom", "xml", "xsd", "exig", "bit-packed", "compression"] }
 # Its documents are those of `exi` above: both crates must use one version.
-exege = { version = "0.3.0", default-features = false, features = ["std", "xml", "xslt", "xquery"] }
+exege = { version = "0.4.0", default-features = false, features = ["std", "xml", "xslt", "xquery"] }
 # Room for queries that recurse, on the thread that Python calls from.
 # Cargo.lock holds its dependency psm at 0.1.27: later versions need a
 # newer Rust than 1.87.

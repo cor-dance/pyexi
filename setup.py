@@ -12,7 +12,7 @@ from setuptools.command.build_ext import build_ext
 class BuildExtension(build_ext):
     def build_extension(self, ext):
         command = [
-            "cargo", "rustc", "--locked", "--release",
+            "cargo", "rustc", "--release",
             "--target-dir", str(Path(self.build_temp).resolve() / "cargo"),
             "--lib", "--crate-type", "staticlib",
             "--message-format=json-render-diagnostics",
