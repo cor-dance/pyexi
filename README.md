@@ -8,16 +8,20 @@ and XSLT 4.0. The package is `pyexi`; the module is `exi`.
 |---|---|
 | `exi.sax` | Events from XML or EXI. `XMLGenerator` and `EXIGenerator` write them |
 | `exi.dom` | A document tree, read from and written to XML or EXI |
+| `exi.json` | W3C EXI for JSON (EXI4JSON) encoding and decoding |
 | `exi.xpath` | XPath expressions on `exi.dom` nodes |
 | `exi.xquery` | XQuery on the same nodes |
 | `exi.xslt` | Stylesheets that make new documents or text |
 
 ```python
-from exi import dom, sax, xpath, xquery, xslt
+from exi import dom, json, sax, xpath, xquery, xslt
 
 document = dom.parseString("<message to='alice'><body>Hello</body></message>")
 packet = document.toexi()  # smaller than the XML
 document = dom.parseString(packet)  # XML and EXI are told apart
+
+encoded = json.to_exi('{"hello":"world"}')
+assert json.from_exi(encoded) == '{"hello":"world"}'
 
 [body] = xpath.evaluate("/message/body", document)
 assert body.firstChild.data == "Hello"

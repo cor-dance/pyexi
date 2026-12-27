@@ -43,8 +43,12 @@ fn evaluate(
     (): (),
     [expression, context, namespaces, variables, documents]: &[ExiPyVal; 5],
 ) -> PyResult {
-    let xpath =
-        XPath::State::new(&[*expression, *namespaces, ExiPyVal::UNSET])?;
+    let xpath = XPath::State::new(&[
+        *expression,
+        *namespaces,
+        ExiPyVal::UNSET,
+        ExiPyVal::UNSET,
+    ])?;
     xpath.evaluate(&[*context, *variables, *documents, ExiPyVal::UNSET])
 }
 

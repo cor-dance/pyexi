@@ -9,6 +9,7 @@ mod call;
 mod codec;
 mod dom;
 mod ffi;
+mod json;
 mod query;
 mod sax;
 mod value;
@@ -23,7 +24,8 @@ use ffi::{ExiPyModuleDef, ExiPyModulePtr};
 
 static VERSION: &CStr = cstr(concat!(env!("CARGO_PKG_VERSION"), "\0"));
 
-static DOC: &CStr = c"XML and EXI: SAX, DOM, XPath, XQuery and XSLT.";
+static DOC: &CStr =
+    c"XML, JSON and EXI: SAX, DOM, JSON, XPath, XQuery and XSLT.";
 static CREDITS: &CStr =
     c"Copyright (C) 2010-2026 Arc Riley. Licensed under PSF-2.0.";
 
@@ -49,6 +51,7 @@ pub extern "C" fn exi_py_credits() -> *const c_char {
 static SUBMODULES: &[ExiPyModulePtr] = &[
     ExiPyModulePtr(&sax::MODULE),
     ExiPyModulePtr(&dom::MODULE),
+    ExiPyModulePtr(&json::MODULE),
     ExiPyModulePtr(&xpath::MODULE),
     ExiPyModulePtr(&xquery::MODULE),
     ExiPyModulePtr(&xslt::MODULE),

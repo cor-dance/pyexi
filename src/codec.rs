@@ -61,21 +61,22 @@ pub fn load_grammar_set(schema: Option<&[u8]>) -> exi::Result<GrammarSet> {
     }
 }
 
+/// Reads a `coding` argument into an EXI [`Coding`].
+pub fn coding_arg(coding: &ExiPyVal) -> PyResult<Coding> {
+    let Some(coding) = coding.given() else { return Ok(Coding::BitPacked) };
+    // Underscores too, as this accepted before.
+    let name = coding.text(c"coding must be str")?.replace('_', "-");
+    find(CODINGS, &name).ok_or(PyError::value_error(
+        c"coding must be 'bit-packed', 'byte-aligned', 'pre-compression' or 'compression'",
+    ))
+}
+
 /// Reads the `strict`, `coding` and `preserve` arguments.
 pub fn options_args(
     [strict, coding, preserve]: [&ExiPyVal; 3],
 ) -> PyResult<Options> {
     let strict = strict.flag(c"strict must be bool")?;
-    let coding = match coding.given() {
-        None => Coding::BitPacked,
-        Some(coding) => {
-            // Underscores too, as this accepted before.
-            let name = coding.text(c"coding must be str")?.replace('_', "-");
-            find(CODINGS, &name).ok_or(PyError::value_error(
-                c"coding must be 'bit-packed', 'byte-aligned', 'pre-compression' or 'compression'",
-            ))?
-        }
-    };
+    let coding = coding_arg(coding)?;
     let options = Options::builder()
         .coding(coding)
         .strict(strict)

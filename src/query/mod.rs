@@ -119,10 +119,11 @@ pub fn name(text: &str) -> PyResult<OwnedName> {
     })
 }
 
-/// The static context for the `namespaces` and `base_uri` arguments.
+/// The static context for `namespaces`, `base_uri`, and `static_typing`.
 pub fn static_context(
     namespaces: &ExiPyVal,
     base_uri: &ExiPyVal,
+    static_typing: &ExiPyVal,
 ) -> PyResult<StaticContext> {
     let mut statics = StaticContext::new();
     let msg = c"namespaces must be a dict of prefixes and URIs";
@@ -135,6 +136,9 @@ pub fn static_context(
         Ok(())
     })?;
     statics.set_base_uri(base_uri.opt_text(c"base_uri must be str")?);
+    if static_typing.flag(c"static_typing must be bool")? {
+        statics = statics.with_static_typing(true);
+    }
     Ok(statics)
 }
 

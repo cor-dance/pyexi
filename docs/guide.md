@@ -142,6 +142,18 @@ So JSON is one more line:
 '[{"sku": "A1", "sold": 7}, {"sku": "B2", "sold": 1}]'
 ```
 
+## Encode JSON as EXI
+
+`exi.json` encodes and decodes W3C EXI for JSON (EXI4JSON), keeping every
+digit of a number:
+
+```pycon
+>>> from exi import json as exi_json
+>>> payload = exi_json.to_exi('{"total":12345678901234567890.5,"ok":true}')
+>>> exi_json.from_exi(payload)
+'{"total":12345678901234567890.5,"ok":true}'
+```
+
 ## Make a page
 
 ```pycon
@@ -159,7 +171,7 @@ So JSON is one more line:
 ...     </xsl:template>
 ...   </xsl:stylesheet>''')
 >>> print(page.transform(orders, {'title': 'Orders'}))
-<!DOCTYPE html><h1>Orders</h1><p>Ann: 2</p><p>Bo: 1</p>
+<h1>Orders</h1><p>Ann: 2</p><p>Bo: 1</p>
 ```
 
 `str()` of the result is what `xsl:output` asks for. Its `document` is a

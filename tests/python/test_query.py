@@ -465,3 +465,42 @@ def test_schema_informed_exi_as_input():
     again = dom.parseString(doc.toexi(schema=xsd), schema=xsd)
     assert xpath.evaluate("sum(/t/v)", again) == [15.0]
     assert xpath.evaluate("/t/v/string()", again) == ["7", "8"]
+
+
+def test_xquery_import_schema():
+    xsd = """<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                        targetNamespace="urn:item"
+                        elementFormDefault="qualified">
+      <xs:element name="item" type="xs:integer"/>
+    </xs:schema>"""
+    q = xquery.XQuery(
+        """import schema namespace i = 'urn:item' at 'item.xsd';
+           data(validate { <i:item>42</i:item> })""",
+        schemas={"item.xsd": xsd},
+    )
+    assert q.evaluate() == [42]
+
+
+def test_static_typing():
+    doc = dom.parseString("<a/>")
+    assert xpath.XPath("()/a").evaluate(doc) == []
+    with pytest.raises(xpath.XPathError) as e:
+        xpath.XPath("()/a", static_typing=True).evaluate(doc)
+    assert e.value.code == "XPST0005"
+
+    assert xquery.XQuery("()/a").evaluate(doc) == []
+    with pytest.raises(xquery.XQueryError) as e:
+        xquery.XQuery("()/a", static_typing=True)
+    assert e.value.code == "XPST0005"
+
+
+def test_expath_binary_works_and_file_stays_sandboxed(tmp_path):
+    ns = {"bin": "http://expath.org/ns/binary"}
+    assert xpath.evaluate("bin:hex('00FF')", namespaces=ns) == [b"\x00\xff"]
+    secret = tmp_path / "secret.txt"
+    secret.write_text("nope")
+    with pytest.raises(xpath.XPathError):
+        xpath.evaluate(
+            f"file:read-text('{secret}')",
+            namespaces={"file": "http://expath.org/ns/file"},
+        )

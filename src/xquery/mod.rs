@@ -38,7 +38,14 @@ fn evaluate(
     [query, context, namespaces, variables, documents]: &[ExiPyVal; 5],
 ) -> PyResult {
     let unset = ExiPyVal::UNSET;
-    let query = XQuery::State::new(&[*query, *namespaces, unset, unset])?;
+    let query = XQuery::State::new(&[
+        *query,
+        *namespaces,
+        unset,
+        unset,
+        unset,
+        unset,
+    ])?;
     query.evaluate(&[*context, *variables, *documents, unset])
 }
 

@@ -12,7 +12,7 @@ use crate::value::{ExiPyVal, PyError, PyResult};
 
 use super::XPathError;
 
-static DOC: &CStr = cr#"XPath(expression, namespaces=None, base_uri=None)
+static DOC: &CStr = cr#"XPath(expression, namespaces=None, base_uri=None, static_typing=False)
 
 A compiled XPath 4.0 expression.
 
@@ -27,7 +27,8 @@ is for element names without one:
 >>> str(total)
 '<XPath "sum(/a/b)">'
 
-base_uri is what relative URIs in the expression start from.
+base_uri is what relative URIs in the expression start from. static_typing
+enables optional W3C static typing checks when True.
 "#;
 
 static EVALUATE_DOC: &CStr = cr#"evaluate(context=None, variables=None, documents=None, max_items=1000000)
@@ -65,10 +66,10 @@ fn error(e: exege::Error) -> PyError {
 
 impl State {
     pub(super) fn new(
-        [source, namespaces, base_uri]: &[ExiPyVal; 3],
+        [source, namespaces, base_uri, static_typing]: &[ExiPyVal; 4],
     ) -> PyResult<Self> {
         let source = source.text(c"expression must be str")?;
-        let statics = static_context(namespaces, base_uri)?;
+        let statics = static_context(namespaces, base_uri, static_typing)?;
         let compiled =
             with_stack(|| statics.compile(source)).map_err(error)?;
         Ok(Self { source: source.into(), compiled, statics })
@@ -77,14 +78,20 @@ impl State {
     pub(super) fn evaluate(&self, args: &[ExiPyVal; 4]) -> PyResult {
         let evaluation = Evaluation::new(args)?;
         let out = evaluation.run(&self.statics, |ctx| {
-            let value = self.compiled.evaluate(ctx)?;
+            // exege 0.5.0's CompiledXPath::evaluate bypasses Expr::evaluate's
+            // static typing check, so call through expr() when enabled.
+            let value = if self.statics.is_static_typing() {
+                self.compiled.expr().evaluate(ctx)?
+            } else {
+                self.compiled.evaluate(ctx)?
+            };
             Exporter::new(&evaluation.inputs, ctx.docs()).sequence(&value)
         });
         Out::List(out.map_err(error)?).into_py()
     }
 }
 
-fn new(args: &[ExiPyVal; 3]) -> PyResult {
+fn new(args: &[ExiPyVal; 4]) -> PyResult {
     Ok(ExiPyVal::object(State::new(args)?, &TYPE_DEF))
 }
 
@@ -96,9 +103,11 @@ static METHODS: &[ExiPyMethodDef] = methods! {
 /// Type descriptor for `exi.xpath.XPath`.
 pub static TYPE_DEF: ExiPyTypeDef = ExiPyTypeDef {
     new_fn: constructor!(
-        "XPath"["expression", "namespaces", "base_uri"] => new
+        "XPath"["expression", "namespaces", "base_uri", "static_typing"] => new
     ),
-    new_kw_names: keywords!("expression", "namespaces", "base_uri"),
+    new_kw_names: keywords!(
+        "expression", "namespaces", "base_uri", "static_typing"
+    ),
     free_fn: Some(free::<State>),
     str_fn: getter!(|x: &State| describe("XPath", &x.source)),
     methods: METHODS.as_ptr(),
