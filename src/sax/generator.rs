@@ -14,7 +14,10 @@ use crate::value::{ExiPyErr, ExiPyVal, PyError, PyResult};
 
 use super::AttributesImpl::{self, AttributesState};
 use super::SAXException;
-use super::host::{HostRef, dict_foreach, has_attr, notify, tuple2_parts};
+use super::host::{
+    Encoder, HostRef, as_bytes_val, dict_foreach, has_attr, notify,
+    tuple2_parts,
+};
 use super::scope::Scope;
 use super::tag::XMLNS;
 
@@ -23,6 +26,8 @@ use super::tag::XMLNS;
 pub(super) struct PyOutSink {
     out: HostRef,
     is_text: bool,
+    /// For XML in `bytes`. EXI and UTF-8 need none.
+    encoder: Option<Encoder>,
     /// What `write()` raised. libexi's error cannot hold it.
     raised: Rc<Cell<Option<PyError>>>,
 }
@@ -30,11 +35,58 @@ pub(super) struct PyOutSink {
 impl PyOutSink {
     pub(super) fn new(out: HostRef) -> Self {
         let is_text = has_attr(out.as_ptr(), c"newlines");
-        Self { out, is_text, raised: Rc::default() }
+        Self { out, is_text, encoder: None, raised: Rc::default() }
+    }
+
+    /// Writes text in `encoding`. A text file has its own.
+    pub(super) fn encoded(out: HostRef, encoding: &str) -> PyResult<Self> {
+        let out = Self::new(out);
+        let encoder = match out.is_text {
+            true => None,
+            false => Encoder::new(encoding)?,
+        };
+        Ok(Self { encoder, ..out })
     }
 
     pub(super) fn is_text(&self) -> bool {
         self.is_text
+    }
+}
+
+impl PyOutSink {
+    /// Writes what the encoder makes of `text`, the last there is if
+    /// `end`.
+    fn encode(
+        &self,
+        encoder: &Encoder,
+        text: &str,
+        end: bool,
+    ) -> PyResult<()> {
+        let Some(octets) = HostRef::from_val(&encoder.encode(text, end)?)
+        else {
+            return Ok(());
+        };
+        let is_empty = as_bytes_val(&octets).is_some_and(|v| v.len == 0);
+        if is_empty {
+            return Ok(());
+        }
+        notify(&self.out, c"write", &[octets.as_val()])
+    }
+
+    /// Keeps what Python raised for [`Generator::check`].
+    fn written(&self, result: PyResult<()>) -> exi::Result<()> {
+        result.map_err(|e| {
+            self.raised.set(Some(e));
+            Error::new(ErrorKind::Io, "write failed")
+        })
+    }
+
+    /// Writes what the encoder still holds.
+    fn finish(&self) -> exi::Result<()> {
+        match &self.encoder {
+            Some(encoder) => self.written(self.encode(encoder, "", true)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -43,17 +95,19 @@ impl Sink for PyOutSink {
         if octets.is_empty() {
             return Ok(());
         }
-        let val = if self.is_text {
+        let text = || {
             core::str::from_utf8(octets)
-                .map_err(|_| Error::new(ErrorKind::Io, "non-utf8 output"))?
-                .into()
+                .map_err(|_| Error::new(ErrorKind::Io, "non-utf8 output"))
+        };
+        if let Some(encoder) = &self.encoder {
+            return self.written(self.encode(encoder, text()?, false));
+        }
+        let val = if self.is_text {
+            text()?.into()
         } else {
             ExiPyVal::borrowed_bytes(octets)
         };
-        notify(&self.out, c"write", &[val]).map_err(|e| {
-            self.raised.set(Some(e));
-            Error::new(ErrorKind::Io, "write failed")
-        })
+        self.written(notify(&self.out, c"write", &[val]))
     }
 }
 
@@ -201,7 +255,7 @@ impl Generator {
     }
 
     pub(super) fn end_document(&mut self) -> PyResult<()> {
-        let result = self.sink.end_document();
+        let result = self.sink.end_document().and_then(|()| self.out.finish());
         self.check(result)
     }
 

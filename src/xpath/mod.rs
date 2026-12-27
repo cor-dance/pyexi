@@ -26,7 +26,7 @@ XPath sees neighboring Text nodes as one, and gives the first of them.
 Call normalize() first on a tree that may have some.
 "#;
 
-static EVALUATE_DOC: &CStr = c"evaluate(expression, context=None, namespaces=None, variables=None, documents=None)
+static EVALUATE_DOC: &CStr = cr#"evaluate(expression, context=None, namespaces=None, variables=None, documents=None)
 
 Compile and evaluate an XPath expression, and return a list.
 
@@ -35,9 +35,16 @@ Compile and evaluate an XPath expression, and return a list.
 [1, 2, 3]
 >>> exi.xpath.evaluate('$n * 2', variables={'n': 21})
 [42]
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a xmlns="urn:a"><b/></a>')
+>>> exi.xpath.evaluate('p:a/p:b', doc, namespaces={'p': 'urn:a'})
+[<DOM Element: b>]
+>>> exi.xpath.evaluate('doc("urn:x")/r/string()',
+...                    documents={'urn:x': '<r>hi</r>'})
+['hi']
 
 Use an XPath object to evaluate one expression many times.
-";
+"#;
 
 fn evaluate(
     (): (),

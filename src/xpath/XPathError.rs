@@ -14,6 +14,8 @@ the W3C specifications give, such as 'XPST0003' for a syntax error.
 ... except exi.xpath.XPathError as e:
 ...     print(e.code)
 FOAR0001
+>>> exi.xpath.XPathError(msg='bad', code='XPST0003').code
+'XPST0003'
 
 XQueryError and XSLTError are subclasses.
 ";

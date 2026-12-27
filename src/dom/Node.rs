@@ -99,6 +99,9 @@ Insert newChild before existing child refChild (or append if refChild is None).
 >>> _ = root.insertBefore(doc.createElement('b'), root.firstChild)
 >>> doc.toxml()
 '<a><b/><c/></a>'
+>>> _ = root.insertBefore(doc.createElement('d'), None)
+>>> doc.toxml()
+'<a><b/><c/><d/></a>'
 ";
 
 static REMOVE_CHILD_DOC: &CStr = c"removeChild(oldChild)
@@ -169,6 +172,12 @@ Serialize this node and its descendants to XML.
 >>> doc = exi.dom.parseString('<a x="1">hi</a>')
 >>> doc.documentElement.toxml()
 '<a x="1">hi</a>'
+
+With an encoding, return bytes that declare it:
+
+>>> doc = exi.dom.parseString('<a>\xe9\u20ac</a>')
+>>> doc.toxml('iso-8859-1')
+b'<?xml version="1.0" encoding="iso-8859-1" ?><a>\xe9&#8364;</a>'
 "#;
 
 static TOPRETTYXML_DOC: &CStr =
@@ -178,8 +187,13 @@ Serialize this node to pretty-printed XML.
 
 >>> import exi.dom
 >>> doc = exi.dom.parseString('<a><b/></a>')
->>> '  <b/>' in doc.toprettyxml(indent='  ')
-True
+>>> print(doc.toprettyxml(indent='  '), end='')
+<?xml version="1.0" ?>
+<a>
+  <b/>
+</a>
+>>> doc.toprettyxml(indent='', newl='|', encoding='utf-8')
+b'<?xml version="1.0" encoding="utf-8" ?>|<a>|<b/>|</a>|'
 "#;
 
 static UNLINK_DOC: &CStr = c"unlink()

@@ -1,9 +1,15 @@
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::ffi::CStr;
 
-use exi::{Header, Options, SchemaId};
+use exi::header::parse_header;
+use exi::json::JsonWriter;
+use exi::strings::{GlobalConfig, GlobalStrings};
+use exi::{
+    ErrorKind, Header, Limits, Options, Reader, ReaderConfig, SchemaId,
+};
 
-use crate::codec::coding_arg;
+use crate::codec::{coding_arg, read_one};
 use crate::ffi::{
     ExiPyConstDef, ExiPyMethodDef, ExiPyModuleDef, ExiPyTypePtr,
 };
@@ -12,7 +18,8 @@ use crate::value::{ExiPyVal, PyError, PyResult};
 #[allow(non_snake_case)]
 pub mod JSONError;
 
-static JSON_DOC: &CStr = cr#"W3C EXI for JSON (EXI4JSON) encoding and decoding.
+static JSON_DOC: &CStr =
+    cr#"W3C EXI for JSON (EXI4JSON) encoding and decoding.
 
 >>> import exi.json
 >>> packet = exi.json.to_exi('{"a":1,"b":[true,null]}')
@@ -44,10 +51,13 @@ Decode EXI4JSON bytes to JSON text.
 
 If the stream header carries options, they are used (and schemaId must be
 'exi4json'). For a bare header, coding selects the coding ('bit-packed' when
-omitted).
+omitted). data is one message: anything after it is a JSONError.
 
 >>> import exi.json
 >>> exi.json.from_exi(exi.json.to_exi('[1,2,3]'))
+'[1,2,3]'
+>>> packet = exi.json.to_exi('[1,2,3]', coding='compression')
+>>> exi.json.from_exi(packet, coding='compression')
 '[1,2,3]'
 "#;
 
@@ -83,10 +93,7 @@ fn json_options(coding: &ExiPyVal) -> PyResult<Options> {
         .map_err(JSONError::error)
 }
 
-fn to_exi(
-    (): (),
-    [json, coding, header_options]: &[ExiPyVal; 3],
-) -> PyResult {
+fn to_exi((): (), [json, coding, header_options]: &[ExiPyVal; 3]) -> PyResult {
     let Some(json) = json.set() else {
         return Err(PyError::type_error(
             c"to_exi() missing required argument: 'json'",
@@ -103,8 +110,8 @@ fn to_exi(
         true => Header::WithOptions { cookie: false },
         false => Header::Bare { cookie: false },
     };
-    let out =
-        exi::json::to_exi_with(text, opts, header).map_err(JSONError::error)?;
+    let out = exi::json::to_exi_with(text, opts, header)
+        .map_err(JSONError::error)?;
     Ok(ExiPyVal::bytes(out))
 }
 
@@ -118,14 +125,35 @@ fn from_exi((): (), [data, coding]: &[ExiPyVal; 2]) -> PyResult<String> {
         crate::value::ExiPyValTag::Bytes => data.as_bytes().unwrap_or(&[]),
         _ => return Err(PyError::type_error(c"data must be bytes")),
     };
-    match coding.given() {
-        None => exi::json::from_exi(bytes).map_err(JSONError::error),
-        Some(_) => {
-            let opts = json_options(coding)?;
-            exi::json::from_exi_with(bytes, Some(opts))
-                .map_err(JSONError::error)
+    let options = coding.given().map(|_| json_options(coding)).transpose()?;
+    decode(bytes, options).map_err(JSONError::error)
+}
+
+/// `exi::json::from_exi` and `from_exi_with`, but input after the
+/// message is an error.
+fn decode(bytes: &[u8], options: Option<Options>) -> exi::Result<String> {
+    if options.is_none() {
+        let header = parse_header(bytes, &Limits::new())?;
+        match header.and_then(|h| h.options).as_ref().map(Options::schema_id) {
+            None | Some(SchemaId::Absent) => {}
+            Some(SchemaId::Id(id)) if **id == *exi::json::SCHEMA_ID => {}
+            Some(_) => {
+                let msg = "stream schemaId is not exi4json";
+                return Err(exi::Error::new(ErrorKind::Schema, msg));
+            }
         }
     }
+    // For a bare header: a header with options goes before these.
+    let options = options.unwrap_or_else(exi::json::options);
+    let strings = GlobalStrings::new(GlobalConfig::new())?;
+    let set = exi::json::grammars();
+    let grammars = set.attach(&strings)?;
+    let config = ReaderConfig::new(&grammars).options(options);
+    let mut reader: Reader = Reader::new(config)?;
+    let mut out = JsonWriter::new(Vec::new());
+    read_one(&mut reader, bytes, &mut out)?;
+    String::from_utf8(out.into_sink())
+        .map_err(|_| exi::Error::new(ErrorKind::Value, "not UTF-8"))
 }
 
 fn escape_key((): (), [key]: &[ExiPyVal; 1]) -> PyResult<String> {
@@ -147,10 +175,8 @@ static METHODS: &[ExiPyMethodDef] = methods! {
     "unescape_key"(1) => unescape_key, UNESCAPE_KEY_DOC;
 };
 
-static TYPES: &[ExiPyTypePtr] = &[
-    ExiPyTypePtr(&JSONError::TYPE_DEF),
-    ExiPyTypePtr::NULL,
-];
+static TYPES: &[ExiPyTypePtr] =
+    &[ExiPyTypePtr(&JSONError::TYPE_DEF), ExiPyTypePtr::NULL];
 
 static CONSTANTS: &[ExiPyConstDef] = &[
     ExiPyConstDef::new(c"NS", ExiPyVal::static_str(exi::json::NS)),

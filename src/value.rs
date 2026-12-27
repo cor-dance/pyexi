@@ -191,6 +191,11 @@ impl ExiPyVal {
         }
     }
 
+    /// True for a `str`, whose characters are known.
+    pub fn is_text(&self) -> bool {
+        self.tag == ExiPyValTag::Str
+    }
+
     /// Borrows a `&str` if this value is `Str` or valid UTF-8 `Bytes`.
     pub fn as_utf8(&self) -> Option<&str> {
         core::str::from_utf8(self.as_bytes()?).ok()

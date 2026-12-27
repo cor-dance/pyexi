@@ -14,6 +14,12 @@ Exception class for a missing parser driver.
 True
 >>> e.getMessage()
 'no parser'
+
+exception is as for SAXException:
+
+>>> cause = ValueError('cause')
+>>> exi.sax.SAXReaderNotAvailable('msg', exception=cause).getException() is cause
+True
 ";
 
 /// Type descriptor for `exi.sax.SAXReaderNotAvailable`.

@@ -15,8 +15,8 @@ use exi::grammar::{GrammarSet, Grammars};
 use exi::header::{Sniff, sniff};
 use exi::strings::{GlobalConfig, GlobalStrings};
 use exi::{
-    Coding, ErrorKind, EventSource, Options, Position, Preserve, Reader,
-    Status, Value,
+    Coding, ErrorKind, Event, EventSink, EventSource, Options, Position,
+    Preserve, Reader, Status, Value,
 };
 
 use crate::sax::host::{HostRef, list_foreach};
@@ -127,6 +127,39 @@ pub fn pump<R: EventSource>(
         if step(reader)? == Status::End {
             return Ok(());
         }
+    }
+}
+
+/// A sink that knows when its document has ended.
+struct Ended<'a, S> {
+    sink: &'a mut S,
+    ended: bool,
+}
+
+impl<S: EventSink> EventSink for Ended<'_, S> {
+    fn event(&mut self, event: &Event<'_>) -> exi::Result<()> {
+        self.ended = matches!(event, Event::EndDocument);
+        self.sink.event(event)
+    }
+}
+
+/// Reads one EXI document, and refuses input after it.
+pub fn read_one(
+    reader: &mut Reader<'_>,
+    bytes: &[u8],
+    sink: &mut impl EventSink,
+) -> exi::Result<()> {
+    let mut sink = Ended { sink, ended: false };
+    pump(reader, bytes, Reader::feed, Reader::end_input, |r| {
+        match r.drain(&mut sink)? {
+            // More input than the document has.
+            Status::NeedInput if sink.ended => Err(leftover(end_of(r))),
+            status => Ok(status),
+        }
+    })?;
+    match end_of(reader) {
+        end if end < bytes.len() as u64 => Err(leftover(end)),
+        _ => Ok(()),
     }
 }
 

@@ -6,13 +6,10 @@ use exi::grammar::Grammars;
 use exi::strings::GlobalStrings;
 use exi::xml::{XmlConfig, XmlReader};
 use exi::{
-    Event, EventSink, EventSource, Options, Preserve, Reader, ReaderConfig,
-    Status, Writer, WriterConfig,
+    EventSource, Options, Preserve, Reader, ReaderConfig, Writer, WriterConfig,
 };
 
-use crate::codec::{
-    end_of, is_exi, leftover, load_grammar_set, pump, schema_arg,
-};
+use crate::codec::{is_exi, load_grammar_set, pump, read_one, schema_arg};
 use crate::ffi::{
     ExiPyConstDef, ExiPyMethodDef, ExiPyModuleDef, ExiPyTypePtr,
 };
@@ -50,7 +47,7 @@ Mirrors Python's ``xml.dom`` / ``xml.dom.minidom`` API on top of libexi.
 "#;
 
 static PARSE_DOC: &CStr =
-    c"parse(file, parser=None, bufsize=None, schema=None, strict=False)
+    cr#"parse(file, parser=None, bufsize=None, schema=None, strict=False)
 
 Parse an XML or EXI document from a filename or file-like object.
 
@@ -58,9 +55,19 @@ Parse an XML or EXI document from a filename or file-like object.
 >>> doc = exi.dom.parse(io.BytesIO(b'<root><a/></root>'))
 >>> doc.toxml()
 '<root><a/></root>'
-";
 
-static PARSE_STRING_DOC: &CStr = c"parseString(string, parser=None, schema=None, strict=False)
+schema is XSD text or the bytes of an .exig file, and is what EXI input was
+written with. strict takes only what is valid by it. parser and bufsize are
+ignored.
+
+>>> xsd = '''<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+...     <xs:element name="n" type="xs:int"/></xs:schema>'''
+>>> packet = exi.dom.parseString('<n>7</n>').toexi(schema=xsd, strict=True)
+>>> exi.dom.parse(io.BytesIO(packet), schema=xsd, strict=True).toxml()
+'<n>7</n>'
+"#;
+
+static PARSE_STRING_DOC: &CStr = cr#"parseString(string, parser=None, schema=None, strict=False)
 
 Parse an XML or EXI document from a str or bytes, optionally with an XSD/EXIG schema.
 
@@ -68,7 +75,19 @@ Parse an XML or EXI document from a str or bytes, optionally with an XSD/EXIG sc
 >>> doc = exi.dom.parseString('<msg>hello</msg>')
 >>> doc.documentElement.firstChild.data
 'hello'
-";
+
+schema and strict are as for parse():
+
+>>> xsd = '''<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+...     <xs:element name="n" type="xs:int"/></xs:schema>'''
+>>> exi.dom.parseString('<n>7</n>', schema=xsd, strict=True).toxml()
+'<n>7</n>'
+>>> try:
+...     exi.dom.parseString('<n>seven</n>', schema=xsd, strict=True)
+... except exi.dom.ValidationErr as e:
+...     print(e)
+Unencodable: not an integer
+"#;
 
 static GET_IMPL_DOC: &CStr = c"getDOMImplementation(name=None, features=())
 
@@ -80,37 +99,44 @@ Return a DOMImplementation object.
 True
 ";
 
-/// A tree that knows when its document has ended.
-struct Tree {
-    tree: DocumentBuilder<'static>,
-    ended: bool,
-}
-
-impl EventSink for Tree {
-    fn event(&mut self, event: &Event<'_>) -> exi::Result<()> {
-        self.ended = matches!(event, Event::EndDocument);
-        self.tree.event(event)
-    }
-}
-
 pub(crate) fn read_exi(
     strings: &'static GlobalStrings,
     grammars: &Grammars<'_>,
     bytes: &[u8],
 ) -> exi::Result<ExiDocument<'static>> {
     let mut r: Reader = Reader::new(ReaderConfig::new(grammars))?;
-    let mut tree = Tree { tree: DocumentBuilder::new(strings), ended: false };
-    pump(&mut r, bytes, Reader::feed, Reader::end_input, |r| {
-        match r.drain(&mut tree)? {
-            // More input than the document has.
-            Status::NeedInput if tree.ended => Err(leftover(end_of(r))),
-            status => Ok(status),
-        }
+    let mut tree = DocumentBuilder::new(strings);
+    read_one(&mut r, bytes, &mut tree)?;
+    tree.finish()
+}
+
+/// True for text that names an encoding other than UTF-8. That is what
+/// its bytes had before they were decoded.
+fn declares_an_encoding(text: &[u8]) -> bool {
+    let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+    let Some(rest) = text.strip_prefix(b"<?xml") else { return false };
+    let end = rest.iter().position(|&b| b == b'>').unwrap_or(rest.len());
+    let declaration = rest[..end].to_ascii_lowercase();
+    let has =
+        |name: &[u8]| declaration.windows(name.len()).any(|part| part == name);
+    has(b"encoding") && !has(b"utf-8")
+}
+
+/// A document from text, whatever encoding it names.
+fn read_text(
+    strings: &'static GlobalStrings,
+    text: &[u8],
+) -> exi::Result<ExiDocument<'static>> {
+    let set = load_grammar_set(None)?;
+    let grammars = set.attach(strings)?;
+    let config =
+        XmlConfig::new().report_doctype(true).ignore_declared_encoding(true);
+    let mut r: XmlReader = XmlReader::new(config, &grammars);
+    let mut tree = DocumentBuilder::new(strings);
+    pump(&mut r, text, XmlReader::feed, XmlReader::end_input, |r| {
+        r.drain(&mut tree)
     })?;
-    match end_of(&r) {
-        end if end < bytes.len() as u64 => Err(leftover(end)),
-        _ => tree.tree.finish(),
-    }
+    tree.finish()
 }
 
 /// Encodes XML text with a schema, so that its values get their types.
@@ -119,10 +145,13 @@ pub(crate) fn read_exi(
 fn encode(
     grammars: &Grammars<'_>,
     xml: &[u8],
+    is_text: bool,
     strict: bool,
 ) -> exi::Result<Vec<u8>> {
-    let mut r: XmlReader =
-        XmlReader::new(XmlConfig::new().report_doctype(!strict), grammars);
+    let config = XmlConfig::new()
+        .report_doctype(!strict)
+        .ignore_declared_encoding(is_text);
+    let mut r: XmlReader = XmlReader::new(config, grammars);
     let keep = match strict {
         true => Preserve::empty(),
         false => !Preserve::LEXICAL_VALUES,
@@ -137,25 +166,30 @@ fn encode(
 }
 
 /// Parses EXI or XML. `schema` and `strict` are arguments.
-fn parse_bytes(
-    bytes: &[u8],
+fn parse_value(
+    source: &ExiPyVal,
     schema: &ExiPyVal,
     strict: &ExiPyVal,
 ) -> PyResult {
     let schema = schema_arg(schema)?;
     let strict = strict.flag(STRICT)?;
-    Ok(document(bytes, schema, strict)?.into_object())
+    Ok(document(source, schema, strict)?.into_object())
 }
 
-/// A document from EXI or XML.
+/// A document from EXI or XML, as `str` or `bytes`.
 pub(crate) fn document(
-    bytes: &[u8],
+    source: &ExiPyVal,
     schema: Option<&[u8]>,
     strict: bool,
 ) -> exi::Result<DomNodeHandle> {
+    let bytes = source.as_bytes().unwrap_or(&[]);
+    let is_text = source.is_text();
     DomDocInner::build(|strings| {
         let is_exi = is_exi(bytes);
         if !is_exi && schema.is_none() {
+            if is_text && declares_an_encoding(bytes) {
+                return read_text(strings, bytes);
+            }
             return ExiDocument::parse_xml(strings, bytes);
         }
         let set = load_grammar_set(schema)?;
@@ -163,7 +197,7 @@ pub(crate) fn document(
         if is_exi {
             return read_exi(strings, &grammars, bytes);
         }
-        let exi = encode(&grammars, bytes, strict)?;
+        let exi = encode(&grammars, bytes, is_text, strict)?;
         read_exi(strings, &grammars, &exi)
     })
 }
@@ -179,11 +213,11 @@ fn parse_string(
             c"parseString() missing required argument: 'string'",
         ));
     };
-    let Some(bytes) = string.as_bytes() else {
+    if string.as_bytes().is_none() {
         let msg = c"parseString() expected str or bytes";
         return Err(PyError::type_error(msg));
-    };
-    parse_bytes(bytes, schema, strict)
+    }
+    parse_value(string, schema, strict)
 }
 
 fn parse(
@@ -200,7 +234,7 @@ fn parse(
     if let Some(path) = file.as_utf8() {
         let bytes = std::fs::read(path)
             .map_err(|_| PyError::runtime(c"failed to read file"))?;
-        return parse_bytes(&bytes, schema, strict);
+        return parse_value(&ExiPyVal::borrowed_bytes(&bytes), schema, strict);
     }
     let Some(stream) = HostRef::from_val(file) else {
         return Err(PyError::type_error(
@@ -212,7 +246,7 @@ fn parse(
         let msg = c"file.read() must return str or bytes";
         return Err(PyError::type_error(msg));
     };
-    parse_bytes(val.as_bytes().unwrap_or(&[]), schema, strict)
+    parse_value(&val, schema, strict)
 }
 
 static METHODS: &[ExiPyMethodDef] = methods! {

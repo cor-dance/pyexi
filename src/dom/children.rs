@@ -1,11 +1,13 @@
 //! The `Node` methods that change a list of children.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use exi::ErrorKind;
 use exi::dom::{Document as ExiDocument, NodeId, NodeKind};
 
-use crate::value::{ExiPyVal, PyResult};
+use crate::value::{ExiPyVal, PyError, PyResult};
 
 use super::DOMException;
 use super::Node::node_arg;
@@ -27,21 +29,68 @@ fn check_child(
     Err(dom_err(&DOMException::NotFoundErr::TYPE_DEF, msg))
 }
 
-/// The nodes to insert for `new`: the children of a fragment, or
-/// itself.
-fn inserted(h: &DomNodeHandle, new: &DomNodeHandle) -> Vec<NodeId> {
-    if h.is_fragment(new.node) {
-        return h.tree().children(new.node).collect();
+/// libexi has one kind of error for a node that cannot go somewhere and
+/// for a bad name. Here it is always the node.
+fn misplaced(e: exi::Error) -> PyError {
+    match e.kind() {
+        ErrorKind::Arg => {
+            let type_def = &DOMException::HierarchyRequestErr::TYPE_DEF;
+            dom_err(type_def, &format!("{e}"))
+        }
+        _ => e.into(),
     }
-    [new.node].into()
+}
+
+/// Puts `node` below `parent`, before `next` or last.
+fn put(
+    doc: &mut ExiDocument<'static>,
+    parent: NodeId,
+    node: NodeId,
+    next: Option<NodeId>,
+) -> exi::Result<()> {
+    match next {
+        Some(next) => doc.insert_before(next, node),
+        None => doc.append_child(parent, node),
+    }
+}
+
+/// Puts `new`, or the children of a fragment, before `next` or last. If
+/// one of them cannot go there, none of them does.
+fn insert(
+    h: &DomNodeHandle,
+    new: &DomNodeHandle,
+    next: Option<NodeId>,
+) -> PyResult<()> {
+    let is_fragment = h.is_fragment(new.node);
+    let mut doc = h.tree_mut();
+    if !is_fragment {
+        return put(&mut doc, h.node, new.node, next).map_err(misplaced);
+    }
+    let mut above = Some(h.node);
+    while let Some(node) = above {
+        if node == new.node {
+            drop(doc);
+            let type_def = &DOMException::HierarchyRequestErr::TYPE_DEF;
+            return Err(dom_err(type_def, "a node cannot go inside itself"));
+        }
+        above = doc.parent(node);
+    }
+    let nodes: Vec<NodeId> = doc.children(new.node).collect();
+    let result =
+        nodes.iter().try_for_each(|&n| put(&mut doc, h.node, n, next));
+    if result.is_err() {
+        // Each to the end, so they are in order again.
+        for &node in &nodes {
+            let _ = doc.append_child(new.node, node);
+        }
+    }
+    drop(doc);
+    result.map_err(misplaced)
 }
 
 fn append(h: &DomNodeHandle, new: &DomNodeHandle) -> PyResult<()> {
     same_doc(h, new)?;
-    for node in inserted(h, new) {
-        h.tree_mut().append_child(h.node, node)?;
-    }
-    Ok(())
+    insert(h, new, None)
 }
 
 pub(super) fn append_child(
@@ -65,9 +114,7 @@ pub(super) fn insert_before(
     same_doc(h, new)?;
     same_doc(h, next)?;
     check_child(h, next, "refChild is not a child")?;
-    for node in inserted(h, new) {
-        h.tree_mut().insert_before(next.node, node)?;
-    }
+    insert(h, new, Some(next.node))?;
     Ok(*arg)
 }
 
@@ -91,7 +138,18 @@ pub(super) fn replace_child(
     same_doc(h, new)?;
     same_doc(h, old)?;
     check_child(h, old, "oldChild is not a child")?;
-    h.tree_mut().replace(old.node, new.node)?;
+    if !h.is_fragment(new.node) {
+        let replaced = h.tree_mut().replace(old.node, new.node);
+        replaced.map_err(misplaced)?;
+        return Ok(*arg);
+    }
+    // The old node goes first: a document has room for one root.
+    let next = h.tree().next_sibling(old.node);
+    h.tree_mut().unlink(old.node);
+    if let Err(e) = insert(h, new, next) {
+        let _ = put(&mut h.tree_mut(), h.node, old.node, next);
+        return Err(e);
+    }
     Ok(*arg)
 }
 

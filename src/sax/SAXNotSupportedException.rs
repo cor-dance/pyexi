@@ -14,6 +14,12 @@ Exception class for an unsupported operation.
 True
 >>> e.getMessage()
 'not supported'
+
+exception is as for SAXException:
+
+>>> cause = ValueError('cause')
+>>> exi.sax.SAXNotSupportedException('msg', exception=cause).getException() is cause
+True
 ";
 
 /// Type descriptor for `exi.sax.SAXNotSupportedException`.

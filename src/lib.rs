@@ -25,7 +25,20 @@ use ffi::{ExiPyModuleDef, ExiPyModulePtr};
 static VERSION: &CStr = cstr(concat!(env!("CARGO_PKG_VERSION"), "\0"));
 
 static DOC: &CStr =
-    c"XML, JSON and EXI: SAX, DOM, JSON, XPath, XQuery and XSLT.";
+    c"XML, JSON and EXI: SAX, DOM, JSON, XPath, XQuery and XSLT.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<a><b>1</b><b>2</b></a>')
+>>> packet = doc.toexi()
+>>> len(packet) < len(doc.toxml())
+True
+
+What reads XML reads EXI too:
+
+>>> import exi.sax, exi.xpath
+>>> exi.xpath.evaluate('sum(/a/b)', exi.dom.parseString(packet))
+[3.0]
+";
 static CREDITS: &CStr =
     c"Copyright (C) 2010-2026 Arc Riley. Licensed under PSF-2.0.";
 

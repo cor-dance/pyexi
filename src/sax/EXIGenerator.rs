@@ -28,9 +28,25 @@ SAX ContentHandler (and LexicalHandler) that writes EXI to a binary file.
 >>> exi.dom.parseString(out.getvalue()).toxml()
 '<item id="1">hello</item>'
 
-schema, strict, coding and preserve are those of exi.dom.Document.toexi().
+schema, strict, coding and preserve are those of exi.dom.Document.toexi():
+
+>>> xsd = '''<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+...     <xs:element name="n" type="xs:int"/></xs:schema>'''
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out, schema=xsd, strict=True,
+...                          coding='byte-aligned')
+>>> exi.sax.parseString('<n>7</n>', g)
+>>> exi.dom.parseString(out.getvalue(), schema=xsd).toxml()
+'<n>7</n>'
+
 Without 'comments' and 'pis' in preserve, comment() and
-processingInstruction() write nothing.
+processingInstruction() write nothing:
+
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out, preserve=['pis'])
+>>> exi.sax.parseString('<a><?go now?></a>', g)
+>>> exi.dom.parseString(out.getvalue()).toxml()
+'<a><?go now?></a>'
 
 A prefix in a name must be declared, by startPrefixMapping() or an xmlns
 attribute. Any other is a SAXException, because EXI writes the URI.

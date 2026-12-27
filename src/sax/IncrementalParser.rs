@@ -24,6 +24,8 @@ Incremental XML and EXI parser that processes chunks fed via feed() and close().
 >>> p.close()
 >>> ''.join(h.text)
 'hello'
+
+bufsize is ignored.
 ";
 
 static FEED_DOC: &CStr = c"feed(data)
@@ -70,12 +72,12 @@ fn feed(reader: &XMLReaderState, [data]: &[ExiPyVal; 1]) -> PyResult<()> {
     let Some(bytes) = data.as_bytes() else {
         return Err(PyError::type_error(c"feed() expects str or bytes"));
     };
-    reader.feed(bytes)
+    reader.feed(bytes, data.is_text())
 }
 
 static METHODS: &[ExiPyMethodDef] = methods! {
     "feed"(1) => feed, FEED_DOC;
-    "close"(0) => |r: &XMLReaderState, _| r.finish(&[]), CLOSE_DOC;
+    "close"(0) => |r: &XMLReaderState, _| r.finish(&[], false), CLOSE_DOC;
     "reset"(0) => |r: &XMLReaderState, _| r.reset(), RESET_DOC;
 };
 

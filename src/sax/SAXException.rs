@@ -18,6 +18,11 @@ Encapsulate an XML error or warning.
 'bad input'
 >>> e.getException() is None
 True
+
+exception is the error that this one stands for:
+
+>>> exi.sax.SAXException('bad date', ValueError('month 13')).getException()
+ValueError('month 13')
 ";
 
 static GET_MESSAGE_DOC: &CStr = c"getMessage()
@@ -70,6 +75,8 @@ pub(super) const fn subclass(
     ExiPyTypeDef {
         is_exception: true,
         init_fn: Some(INIT),
+        str_fn: getter!(message),
+        new_kw_names: keywords!("msg", "exception"),
         base_type: &TYPE_DEF,
         ..ExiPyTypeDef::new(name, full_name, doc)
     }
@@ -83,9 +90,7 @@ static METHODS: &[ExiPyMethodDef] = methods! {
 
 /// Type descriptor for `exi.sax.SAXException`.
 pub static TYPE_DEF: ExiPyTypeDef = ExiPyTypeDef {
-    str_fn: getter!(message),
     base_type: core::ptr::null(),
-    new_kw_names: keywords!("msg", "exception"),
     methods: METHODS.as_ptr(),
     ..subclass(c"SAXException", c"exi.sax.SAXException", DOC)
 };

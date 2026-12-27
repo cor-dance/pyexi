@@ -14,6 +14,12 @@ Exception class for an unrecognized feature or property identifier.
 True
 >>> e.getMessage()
 'unknown feature'
+
+exception is as for SAXException:
+
+>>> cause = ValueError('cause')
+>>> exi.sax.SAXNotRecognizedException('msg', exception=cause).getException() is cause
+True
 ";
 
 /// Type descriptor for `exi.sax.SAXNotRecognizedException`.

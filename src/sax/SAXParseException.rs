@@ -4,7 +4,7 @@ use crate::ffi::{ExiPyMethodDef, ExiPyTypeDef};
 use crate::value::{ExiPyVal, PyError, PyResult};
 
 use super::SAXException;
-use super::host::{HostRef, call_method, get_attr, message, set_attr};
+use super::host::{HostRef, call_method, get_attr, set_attr};
 
 static DOC: &CStr = c"SAXParseException(msg, exception, locator)
 
@@ -98,7 +98,6 @@ static METHODS: &[ExiPyMethodDef] = methods! {
 
 /// Type descriptor for `exi.sax.SAXParseException`.
 pub static TYPE_DEF: ExiPyTypeDef = ExiPyTypeDef {
-    str_fn: getter!(message),
     init_fn: Some(method!(
         "SAXParseException"["msg", "exception", "locator"] => init
     )),

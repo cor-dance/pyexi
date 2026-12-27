@@ -1,6 +1,7 @@
 //! The document behind the Python nodes, and the handle each holds.
 
 use alloc::boxed::Box;
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -27,6 +28,8 @@ pub struct DomDocInner {
     strings: *mut GlobalStrings,
     doc: ManuallyDrop<ExiDocument<'static>>,
     fragments: Vec<NodeId>,
+    /// The attributes that `setIdAttribute()` marked.
+    pub ids: BTreeSet<NodeId>,
 }
 
 impl DomDocInner {
@@ -44,7 +47,12 @@ impl DomDocInner {
             Ok(doc) => {
                 let node = doc.document_node();
                 let doc = ManuallyDrop::new(doc);
-                let inner = Self { strings, doc, fragments: Vec::new() };
+                let inner = Self {
+                    strings,
+                    doc,
+                    fragments: Vec::new(),
+                    ids: BTreeSet::new(),
+                };
                 Ok(DomNodeHandle { doc: Rc::new(RefCell::new(inner)), node })
             }
             Err(e) => {

@@ -19,24 +19,42 @@ static COMMENT_DOC: &CStr = c"comment(content)
 
 Report an XML comment anywhere in the document.
 
->>> import exi.sax
->>> exi.sax.LexicalHandler().comment('hello')
+>>> import io, exi.sax
+>>> class Handler(exi.sax.LexicalHandler):
+...     def comment(self, content):
+...         print(content)
+>>> r = exi.sax.make_parser()
+>>> r.setProperty(exi.sax.property_lexical_handler, Handler())
+>>> r.parse(io.StringIO('<a><!--hello--></a>'))
+hello
 ";
 
-static START_DTD_DOC: &CStr = c"startDTD(name, publicId, systemId)
+static START_DTD_DOC: &CStr = cr#"startDTD(name, publicId, systemId)
 
 Report the start of DTD declarations.
 
->>> import exi.sax
->>> exi.sax.LexicalHandler().startDTD('root', None, 'root.dtd')
-";
+>>> import io, exi.sax
+>>> class Handler(exi.sax.LexicalHandler):
+...     def startDTD(self, name, publicId, systemId):
+...         print(name, publicId, systemId)
+>>> r = exi.sax.make_parser()
+>>> r.setProperty(exi.sax.property_lexical_handler, Handler())
+>>> r.parse(io.StringIO('<!DOCTYPE a SYSTEM "a.dtd"><a/>'))
+a None a.dtd
+"#;
 
 static END_DTD_DOC: &CStr = c"endDTD()
 
 Report the end of DTD declarations.
 
->>> import exi.sax
->>> exi.sax.LexicalHandler().endDTD()
+>>> import io, exi.sax
+>>> class Handler(exi.sax.LexicalHandler):
+...     def endDTD(self):
+...         print('end')
+>>> r = exi.sax.make_parser()
+>>> r.setProperty(exi.sax.property_lexical_handler, Handler())
+>>> r.parse(io.StringIO('<!DOCTYPE a><a/>'))
+end
 ";
 
 static START_ENTITY_DOC: &CStr = c"startEntity(name)

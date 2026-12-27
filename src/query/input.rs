@@ -95,7 +95,7 @@ impl Inputs {
                     self.texts.insert(uri.into(), text.into());
                 }
                 _ => {
-                    let doc = dom::document(bytes, None, false)?;
+                    let doc = dom::document(value, None, false)?;
                     doc.tree_mut().set_url(uri);
                     self.doc_id(&doc.doc);
                 }

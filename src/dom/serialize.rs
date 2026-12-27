@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use exi::dom::{Document, NodeId, NodeKind};
 use exi::xml::{PrefixPolicy, XmlWriter, XmlWriterConfig};
 
+use crate::sax::host::Encoder;
 use crate::value::{ExiPyVal, PyError, PyResult};
 
 use super::inner::{DomNodeHandle, qname_of};
@@ -132,6 +133,14 @@ impl Pretty<'_> {
     }
 }
 
+/// `xml` as `bytes` in an encoding that Python knows.
+fn encoded(xml: String, encoding: &str) -> PyResult {
+    match Encoder::new(encoding)? {
+        Some(encoder) => encoder.encode(&xml, true),
+        None => Ok(ExiPyVal::bytes(xml.into_bytes())),
+    }
+}
+
 pub(super) fn toxml(
     h: &DomNodeHandle,
     [encoding]: &[ExiPyVal; 1],
@@ -157,31 +166,34 @@ pub(super) fn toxml(
     if h.kind() == NodeKind::Document {
         out = format!("<?xml version=\"1.0\" encoding=\"{encoding}\" ?>");
     }
-    Ok(ExiPyVal::bytes((out + &xml).into_bytes()))
+    encoded(out + &xml, encoding)
 }
 
 pub(super) fn toprettyxml(
     h: &DomNodeHandle,
     [indent, newl, encoding]: &[ExiPyVal; 3],
-) -> ExiPyVal {
+) -> PyResult {
     let encoding = encoding.as_utf8();
-    let doc = h.tree();
-    let mut pretty = Pretty {
-        doc: &doc,
-        indent: indent.as_utf8().unwrap_or("\t"),
-        newl: newl.as_utf8().unwrap_or("\n"),
-        out: String::new(),
+    let out = {
+        let doc = h.tree();
+        let mut pretty = Pretty {
+            doc: &doc,
+            indent: indent.as_utf8().unwrap_or("\t"),
+            newl: newl.as_utf8().unwrap_or("\n"),
+            out: String::new(),
+        };
+        if doc.kind(h.node) == NodeKind::Document {
+            pretty.declaration(encoding);
+        }
+        if h.is_fragment(h.node) {
+            doc.children(h.node).for_each(|k| pretty.node(k, 0));
+        } else {
+            pretty.node(h.node, 0);
+        }
+        pretty.out
     };
-    if doc.kind(h.node) == NodeKind::Document {
-        pretty.declaration(encoding);
-    }
-    if h.is_fragment(h.node) {
-        doc.children(h.node).for_each(|k| pretty.node(k, 0));
-    } else {
-        pretty.node(h.node, 0);
-    }
     match encoding {
-        Some(_) => ExiPyVal::bytes(pretty.out.into_bytes()),
-        None => pretty.out.into(),
+        Some(encoding) => encoded(out, encoding),
+        None => Ok(out.into()),
     }
 }

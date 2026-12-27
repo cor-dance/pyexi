@@ -62,13 +62,20 @@ Returns the system identifier of this InputSource.
 
 static SET_ENCODING_DOC: &CStr = c"setEncoding(encoding)
 
-Sets the character encoding of this InputSource.
+Sets the character encoding of this InputSource. It may be any that Python
+knows, and goes before what the XML declares. EXI and a character stream do
+not use it.
 
->>> import exi.sax
+>>> import io, exi.sax
 >>> s = exi.sax.InputSource()
->>> s.setEncoding('utf-8')
+>>> s.setByteStream(io.BytesIO(b'<a>\\xe4</a>'))
+>>> s.setEncoding('iso-8859-7')
 >>> s.getEncoding()
-'utf-8'
+'iso-8859-7'
+>>> out = io.StringIO()
+>>> exi.sax.parse(s, exi.sax.XMLGenerator(out, 'utf-8'))
+>>> out.getvalue().endswith('<a>\\u03b4</a>')
+True
 ";
 
 static GET_ENCODING_DOC: &CStr = c"getEncoding()

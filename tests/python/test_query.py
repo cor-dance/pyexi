@@ -504,3 +504,156 @@ def test_expath_binary_works_and_file_stays_sandboxed(tmp_path):
             f"file:read-text('{secret}')",
             namespaces={"file": "http://expath.org/ns/file"},
         )
+
+
+def test_text_names_an_encoding_that_does_not_count():
+    # A str is text: what it declares was true of its bytes.
+    text = '<?xml version="1.0" encoding="iso-8859-1"?><d>\xe9</d>'
+    documents = {"urn:s": text, "urn:b": text.encode("latin-1")}
+    assert xpath.evaluate(
+        "string(doc('urn:s')), string(doc('urn:b'))", documents=documents
+    ) == ["\xe9", "\xe9"]
+    declaration = '<?xml version="1.0" encoding="iso-8859-1"?>'
+    s = xslt.Stylesheet(
+        f"""{declaration}<xsl:stylesheet {XSL}><xsl:template name="t"
+        ><o>\xe9</o></xsl:template></xsl:stylesheet>"""
+    )
+    assert s.transform(template="t").document.toxml() == "<o>\xe9</o>"
+
+
+ITEM_XSD = """<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    targetNamespace="urn:item"><xs:element name="item" type="xs:integer"/>
+    </xs:schema>"""
+
+
+def item_query(value):
+    return ("import schema namespace i = 'urn:item'; "
+            f"data(validate {{ <i:item>{value}</i:item> }})")
+
+
+@pytest.mark.parametrize("xsd", [ITEM_XSD, ITEM_XSD.encode()])
+def test_schemas_by_namespace(xsd):
+    schemas = {"urn:other": "<unused/>", "urn:item": xsd}
+    assert xquery.XQuery(item_query(42), schemas=schemas).evaluate() == [42]
+    invalid = xquery.XQuery(item_query("x"), schemas=schemas)
+    with pytest.raises(xquery.XQueryError) as e:
+        invalid.evaluate()
+    assert e.value.code == "XQDY0027"
+
+
+def test_schemas_that_cannot_be_used():
+    for schemas in (None, {}, {"urn:item": "<not-a-schema/>"}):
+        with pytest.raises(xquery.XQueryError) as e:
+            xquery.XQuery(item_query(42), schemas=schemas)
+        assert e.value.code == "XQST0059"
+    for schemas in (5, {"urn:item": 5}):
+        with pytest.raises(TypeError):
+            xquery.XQuery(item_query(42), schemas=schemas)
+
+
+def test_xquery_options():
+    q = xquery.XQuery("/p:a/x, static-base-uri(), doc('b.xml')/b",
+                      namespaces={"p": "urn:a"},
+                      base_uri="http://example.com/a.xq")
+    doc = dom.parseString("<p:a xmlns:p='urn:a'><x/></p:a>")
+    x, base, b = q.evaluate(
+        doc, documents={"http://example.com/b.xml": "<b/>"})
+    assert x == doc.documentElement.firstChild
+    assert base == "http://example.com/a.xq"
+    assert b.tagName == "b"
+    many = xquery.XQuery("1 to 50")
+    assert len(many.evaluate(max_items=None)) == 50
+    with pytest.raises(xquery.XQueryError):
+        many.evaluate(max_items=10)
+
+
+def test_xquery_serialize_arguments():
+    q = xquery.XQuery("declare variable $v external; "
+                      "<o>{$v, string(/a), string(doc('urn:d'))}</o>")
+    text = q.serialize(dom.parseString("<a>b</a>"), {"v": 1},
+                       {"urn:d": "<d>c</d>"})
+    assert text.endswith("<o>1 b c</o>")
+    count = xquery.XQuery("count(for $i in 1 to 50 return $i)")
+    assert count.serialize(max_items=None).endswith("50")
+    with pytest.raises(xquery.XQueryError):
+        count.serialize(max_items=10)
+
+
+@pytest.mark.parametrize("query, code", [
+    ("error()", "FOER0000"),
+    ("function($x) { $x }", "SENR0001"),
+])
+def test_xquery_serialize_errors(query, code):
+    with pytest.raises(xquery.XQueryError) as e:
+        xquery.XQuery(query).serialize()
+    assert e.value.code == code
+
+
+def test_static_context_arguments():
+    for make in (xpath.XPath, xquery.XQuery):
+        with pytest.raises(TypeError):
+            make("1", namespaces=5)
+        with pytest.raises(TypeError):
+            make("1", base_uri=5)
+
+
+def test_use_package():
+    # modules may have any names here: a package has its own.
+    library = f"""<xsl:package name="urn:lib" package-version="1.0" {XSL}>
+        <xsl:template name="t" visibility="public"><ok/></xsl:template>
+        </xsl:package>"""
+    main = f"""<xsl:package name="urn:main" package-version="1.0" {XSL}>
+        <xsl:use-package name="urn:lib"/>
+        <xsl:template name="xsl:initial-template" visibility="public">
+        <xsl:call-template name="t"/></xsl:template></xsl:package>"""
+    other = library.replace("urn:lib", "urn:other").replace("ok", "wrong")
+    s = xslt.Stylesheet(main, modules={"a.xsl": other, "b.xsl": library})
+    assert s.transform().document.toxml() == "<ok/>"
+    with pytest.raises(xslt.XSLTError) as e:
+        xslt.Stylesheet(main, modules={"a.xsl": other})
+    assert e.value.code == "XTSE3000"
+
+
+def test_terminate():
+    s = sheet("""<xsl:template name="xsl:initial-template">
+        <xsl:message terminate="yes">stop here</xsl:message>
+        </xsl:template>""")
+    with pytest.raises(xslt.XSLTError, match="stop here") as e:
+        s.transform()
+    assert e.value.code == "XTMM9000"
+
+
+def test_names_in_a_namespace():
+    s = sheet("""<xsl:param name="q:p" xmlns:q="urn:q"/>
+        <xsl:template name="q:t" xmlns:q="urn:q">
+          <o v="{$q:p}"/></xsl:template>
+        <xsl:template match="b" mode="q:m" xmlns:q="urn:q"><m/>
+        </xsl:template>""")
+    result = s.transform(params={"{urn:q}p": 5}, template="{urn:q}t")
+    assert result.document.documentElement.getAttribute("v") == "5"
+    b = dom.parseString("<b/>").documentElement
+    result = s.transform(b, mode="{urn:q}m")
+    assert result.document.documentElement.tagName == "m"
+    with pytest.raises(ValueError):
+        s.transform(template="{urn:q")
+
+
+def test_transform_max_items():
+    s = sheet("""<xsl:template name="xsl:initial-template"><o>
+        <xsl:for-each select="1 to 50"><i/></xsl:for-each></o>
+        </xsl:template>""")
+    root = s.transform(max_items=None).document.documentElement
+    assert len(root.getElementsByTagName("i")) == 50
+    with pytest.raises(xslt.XSLTError):
+        s.transform(max_items=10)
+    with pytest.raises(ValueError):
+        s.transform(max_items=-1)
+
+
+def test_stylesheet_bad_arguments():
+    for bad in ({"modules": 5}, {"modules": {"a": 5}}, {"base_uri": 5},
+                {"static_params": 5}):
+        with pytest.raises(TypeError):
+            sheet("", **bad)
+    with pytest.raises(TypeError):
+        xslt.Stylesheet(5)

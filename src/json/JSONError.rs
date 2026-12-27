@@ -5,15 +5,19 @@ use crate::ffi::ExiPyTypeDef;
 use crate::sax::host::{message, set_attr};
 use crate::value::{ExiPyVal, PyError, PyResult};
 
-static DOC: &CStr = c"JSONError(msg)
+static DOC: &CStr = cr#"JSONError(msg)
 
 Raised when EXI for JSON encoding, decoding, or key unescaping fails.
 
 >>> import exi.json
->>> e = exi.json.JSONError('bad JSON')
->>> str(e)
+>>> try:
+...     exi.json.to_exi('{"a":')
+... except exi.json.JSONError as e:
+...     print('not JSON')
+not JSON
+>>> str(exi.json.JSONError('bad JSON'))
 'bad JSON'
-";
+"#;
 
 fn init(exc: *mut c_void, [msg]: &[ExiPyVal; 1]) -> PyResult {
     let msg = msg.set().copied().unwrap_or(ExiPyVal::static_str(""));

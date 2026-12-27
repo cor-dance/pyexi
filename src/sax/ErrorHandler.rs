@@ -50,7 +50,8 @@ Handle a warning (default is a no-op).
 >>> exi.sax.ErrorHandler().warning(exi.sax.SAXException('warn'))
 ";
 
-fn raise((): (), [exc]: &[ExiPyVal; 1]) -> PyResult<()> {
+/// What a parser does with an error when it has no `ErrorHandler`.
+pub(super) fn raise((): (), [exc]: &[ExiPyVal; 1]) -> PyResult<()> {
     if exc.tag != ExiPyValTag::PyObj || exc.ptr.is_null() {
         return Err(PyError::type_error(c"expected an exception instance"));
     }

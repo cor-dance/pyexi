@@ -65,13 +65,14 @@ Return the Attr node with qualified name 'name', or None.
 
 static SET_NAMED_DOC: &CStr = c"setNamedItem(node)
 
-Add or replace an Attr node on the element.
+Add or replace an Attr node on the element. Return the one it replaces, or None.
 
 >>> import exi.dom
 >>> doc = exi.dom.parseString('<a/>')
 >>> attr = doc.createAttribute('x')
 >>> attr.value = '1'
->>> _ = doc.documentElement.attributes.setNamedItem(attr)
+>>> doc.documentElement.attributes.setNamedItem(attr) is None
+True
 >>> doc.documentElement.getAttribute('x')
 '1'
 ";
@@ -228,14 +229,16 @@ fn view(h: &DomNodeHandle, method: &'static CStr) -> PyResult {
 
 static SET_NAMED_NS_DOC: &CStr = c"setNamedItemNS(attr)
 
-Add or replace an attribute, matched by namespace and local name.
+Add or replace an attribute, matched by namespace and local name. Return the
+one it replaces, or None.
 
 >>> import exi.dom
 >>> doc = exi.dom.parseString('<a/>')
 >>> root = doc.documentElement
 >>> x = doc.createAttributeNS('urn:p', 'p:x')
 >>> x.value = '1'
->>> _ = root.attributes.setNamedItemNS(x)
+>>> root.attributes.setNamedItemNS(x) is None
+True
 >>> root.getAttributeNS('urn:p', 'x')
 '1'
 ";

@@ -24,20 +24,31 @@ Interface for receiving logical document content events.
 [('start', 'a', {'x': '1'}), ('text', 'hi'), ('end', 'a')]
 "#;
 
-static SET_LOCATOR_DOC: &CStr = c"setDocumentLocator(locator)
+static SET_LOCATOR_DOC: &CStr = cr#"setDocumentLocator(locator)
 
 Receive an object for locating the origin of SAX document events.
 
 >>> import exi.sax
->>> exi.sax.ContentHandler().setDocumentLocator(exi.sax.Locator())
-";
+>>> class Handler(exi.sax.ContentHandler):
+...     def setDocumentLocator(self, locator):
+...         self.locator = locator
+...     def startElement(self, name, attrs):
+...         print(name, self.locator.getLineNumber())
+>>> exi.sax.parseString('<a>\n<b/></a>', Handler())
+a 1
+b 2
+"#;
 
 static START_DOC_DOC: &CStr = c"startDocument()
 
 Receive notification of the beginning of a document.
 
 >>> import exi.sax
->>> exi.sax.ContentHandler().startDocument()
+>>> class Handler(exi.sax.ContentHandler):
+...     def startDocument(self):
+...         print('start')
+>>> exi.sax.parseString('<a/>', Handler())
+start
 ";
 
 static END_DOC_DOC: &CStr = c"endDocument()
@@ -45,63 +56,108 @@ static END_DOC_DOC: &CStr = c"endDocument()
 Receive notification of the end of a document.
 
 >>> import exi.sax
->>> exi.sax.ContentHandler().endDocument()
+>>> class Handler(exi.sax.ContentHandler):
+...     def endDocument(self):
+...         print('end')
+>>> exi.sax.parseString('<a/>', Handler())
+end
 ";
 
-static START_PREFIX_DOC: &CStr = c"startPrefixMapping(prefix, uri)
+static START_PREFIX_DOC: &CStr = cr#"startPrefixMapping(prefix, uri)
 
 Begin the scope of a prefix-URI Namespace mapping.
 
->>> import exi.sax
->>> exi.sax.ContentHandler().startPrefixMapping('ns', 'urn:example')
-";
+>>> import io, exi.sax
+>>> class Handler(exi.sax.ContentHandler):
+...     def startPrefixMapping(self, prefix, uri):
+...         print(prefix, uri)
+>>> r = exi.sax.make_parser()
+>>> r.setFeature(exi.sax.feature_namespaces, True)
+>>> r.setContentHandler(Handler())
+>>> r.parse(io.StringIO('<p:a xmlns:p="urn:p"/>'))
+p urn:p
+"#;
 
-static END_PREFIX_DOC: &CStr = c"endPrefixMapping(prefix)
+static END_PREFIX_DOC: &CStr = cr#"endPrefixMapping(prefix)
 
 End the scope of a prefix-URI mapping.
 
->>> import exi.sax
->>> exi.sax.ContentHandler().endPrefixMapping('ns')
-";
+>>> import io, exi.sax
+>>> class Handler(exi.sax.ContentHandler):
+...     def endPrefixMapping(self, prefix):
+...         print(prefix)
+>>> r = exi.sax.make_parser()
+>>> r.setFeature(exi.sax.feature_namespaces, True)
+>>> r.setContentHandler(Handler())
+>>> r.parse(io.StringIO('<p:a xmlns:p="urn:p"/>'))
+p
+"#;
 
-static START_ELEM_DOC: &CStr = c"startElement(name, attrs)
+static START_ELEM_DOC: &CStr = cr#"startElement(name, attrs)
 
 Receive notification of the beginning of an element.
 
 >>> import exi.sax
->>> exi.sax.ContentHandler().startElement('a', exi.sax.AttributesImpl({}))
-";
+>>> class Handler(exi.sax.ContentHandler):
+...     def startElement(self, name, attrs):
+...         print(name, dict(attrs.items()))
+>>> exi.sax.parseString('<a x="1"/>', Handler())
+a {'x': '1'}
+"#;
 
 static END_ELEM_DOC: &CStr = c"endElement(name)
 
 Receive notification of the end of an element.
 
 >>> import exi.sax
->>> exi.sax.ContentHandler().endElement('a')
+>>> class Handler(exi.sax.ContentHandler):
+...     def endElement(self, name):
+...         print(name)
+>>> exi.sax.parseString('<a><b/></a>', Handler())
+b
+a
 ";
 
-static START_ELEM_NS_DOC: &CStr = c"startElementNS(name, qname, attrs)
+static START_ELEM_NS_DOC: &CStr = cr#"startElementNS(name, qname, attrs)
 
 Receive notification of the beginning of an element in namespace mode.
 
->>> import exi.sax
->>> exi.sax.ContentHandler().startElementNS(('urn:x', 'a'), 'x:a', exi.sax.AttributesImpl({}))
-";
+>>> import io, exi.sax
+>>> class Handler(exi.sax.ContentHandler):
+...     def startElementNS(self, name, qname, attrs):
+...         print(name, qname, len(attrs))
+>>> r = exi.sax.make_parser()
+>>> r.setFeature(exi.sax.feature_namespaces, True)
+>>> r.setContentHandler(Handler())
+>>> r.parse(io.StringIO('<p:a xmlns:p="urn:p" x="1"/>'))
+('urn:p', 'a') p:a 1
+"#;
 
-static END_ELEM_NS_DOC: &CStr = c"endElementNS(name, qname)
+static END_ELEM_NS_DOC: &CStr = cr#"endElementNS(name, qname)
 
 Receive notification of the end of an element in namespace mode.
 
->>> import exi.sax
->>> exi.sax.ContentHandler().endElementNS(('urn:x', 'a'), 'x:a')
-";
+>>> import io, exi.sax
+>>> class Handler(exi.sax.ContentHandler):
+...     def endElementNS(self, name, qname):
+...         print(name, qname)
+>>> r = exi.sax.make_parser()
+>>> r.setFeature(exi.sax.feature_namespaces, True)
+>>> r.setContentHandler(Handler())
+>>> r.parse(io.StringIO('<p:a xmlns:p="urn:p"/>'))
+('urn:p', 'a') p:a
+"#;
 
 static CHARS_DOC: &CStr = c"characters(content)
 
 Receive notification of character data.
 
 >>> import exi.sax
->>> exi.sax.ContentHandler().characters('hello')
+>>> class Handler(exi.sax.ContentHandler):
+...     def characters(self, content):
+...         print(content)
+>>> exi.sax.parseString('<a>hello</a>', Handler())
+hello
 ";
 
 static IGNORABLE_WS_DOC: &CStr = c"ignorableWhitespace(whitespace)
@@ -117,16 +173,24 @@ static PI_DOC: &CStr = c"processingInstruction(target, data)
 Receive notification of a processing instruction.
 
 >>> import exi.sax
->>> exi.sax.ContentHandler().processingInstruction('pi', 'data')
+>>> class Handler(exi.sax.ContentHandler):
+...     def processingInstruction(self, target, data):
+...         print(target, data)
+>>> exi.sax.parseString('<a><?go now?></a>', Handler())
+go now
 ";
 
-static SKIPPED_ENTITY_DOC: &CStr = c"skippedEntity(name)
+static SKIPPED_ENTITY_DOC: &CStr = cr#"skippedEntity(name)
 
 Receive notification of a skipped entity.
 
 >>> import exi.sax
->>> exi.sax.ContentHandler().skippedEntity('nbsp')
-";
+>>> class Handler(exi.sax.ContentHandler):
+...     def skippedEntity(self, name):
+...         print(name)
+>>> exi.sax.parseString('<!DOCTYPE a SYSTEM "a.dtd"><a>&nbsp;</a>', Handler())
+nbsp
+"#;
 
 /// Why a handler method refused its arguments.
 pub(super) const NONE: &CStr = c"method takes 0 arguments";

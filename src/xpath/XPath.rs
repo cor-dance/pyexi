@@ -12,7 +12,8 @@ use crate::value::{ExiPyVal, PyError, PyResult};
 
 use super::XPathError;
 
-static DOC: &CStr = cr#"XPath(expression, namespaces=None, base_uri=None, static_typing=False)
+static DOC: &CStr =
+    cr#"XPath(expression, namespaces=None, base_uri=None, static_typing=False)
 
 A compiled XPath 4.0 expression.
 
@@ -27,8 +28,21 @@ is for element names without one:
 >>> str(total)
 '<XPath "sum(/a/b)">'
 
-base_uri is what relative URIs in the expression start from. static_typing
-enables optional W3C static typing checks when True.
+base_uri is what relative URIs in the expression start from:
+
+>>> x = exi.xpath.XPath('doc("b.xml")/b/string()',
+...                     base_uri='http://example.com/a.xml')
+>>> x.evaluate(documents={'http://example.com/b.xml': '<b>hi</b>'})
+['hi']
+
+static_typing enables the optional W3C static typing checks, which refuse what
+could fail, before it runs. There could be more than one b here:
+
+>>> try:
+...     exi.xpath.XPath('//b + 1', static_typing=True).evaluate(doc)
+... except exi.xpath.XPathError as e:
+...     print(e)
+err:XPTY0004: arithmetic operand may contain multiple items
 "#;
 
 static EVALUATE_DOC: &CStr = cr#"evaluate(context=None, variables=None, documents=None, max_items=1000000)
@@ -52,6 +66,14 @@ doc() may read: a Document, or XML or EXI as str or bytes.
 ['hi']
 
 A sequence of more than max_items is an XPathError. None is no limit.
+
+>>> try:
+...     exi.xpath.XPath('1 to 100').evaluate(max_items=10)
+... except exi.xpath.XPathError as e:
+...     print(e.code)
+LIMIT_EXCEEDED
+>>> len(exi.xpath.XPath('1 to 100').evaluate(max_items=None))
+100
 "#;
 
 pub(super) struct State {
@@ -78,8 +100,9 @@ impl State {
     pub(super) fn evaluate(&self, args: &[ExiPyVal; 4]) -> PyResult {
         let evaluation = Evaluation::new(args)?;
         let out = evaluation.run(&self.statics, |ctx| {
-            // exege 0.5.0's CompiledXPath::evaluate bypasses Expr::evaluate's
-            // static typing check, so call through expr() when enabled.
+            // exege 0.5.0's CompiledXPath::evaluate bypasses
+            // Expr::evaluate's static typing check, so call through
+            // expr() when enabled.
             let value = if self.statics.is_static_typing() {
                 self.compiled.expr().evaluate(ctx)?
             } else {
@@ -106,7 +129,10 @@ pub static TYPE_DEF: ExiPyTypeDef = ExiPyTypeDef {
         "XPath"["expression", "namespaces", "base_uri", "static_typing"] => new
     ),
     new_kw_names: keywords!(
-        "expression", "namespaces", "base_uri", "static_typing"
+        "expression",
+        "namespaces",
+        "base_uri",
+        "static_typing"
     ),
     free_fn: Some(free::<State>),
     str_fn: getter!(|x: &State| describe("XPath", &x.source)),

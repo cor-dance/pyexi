@@ -52,8 +52,28 @@ base_uri is what relative URIs start from:
 >>> str(sheet.transform(exi.dom.parseString('<b/>')))
 '<?xml version="1.0" encoding="UTF-8"?><i/>'
 
-static_params is a dict of values
-for the parameters that have static="yes".
+A package has its name inside, so its name in modules may be any:
+
+>>> lib = f'''<xsl:package name="urn:lib" package-version="1.0" {xsl}>
+...     <xsl:template name="t" visibility="public"><i/></xsl:template>
+...     </xsl:package>'''
+>>> main = f'''<xsl:package name="urn:main" package-version="1.0" {xsl}>
+...     <xsl:use-package name="urn:lib"/>
+...     <xsl:template name="xsl:initial-template" visibility="public">
+...     <xsl:call-template name="t"/></xsl:template></xsl:package>'''
+>>> str(exi.xslt.Stylesheet(main, modules={'lib': lib}).transform())
+'<?xml version="1.0" encoding="UTF-8"?><i/>'
+
+static_params is a dict of values for the parameters that have static="yes",
+which are read while the stylesheet compiles:
+
+>>> source = f'''<xsl:stylesheet {xsl}>
+...     <xsl:param name="debug" static="yes" select="false()"/>
+...     <xsl:template name="xsl:initial-template">
+...     <i><b xsl:use-when="$debug"/></i></xsl:template></xsl:stylesheet>'''
+>>> sheet = exi.xslt.Stylesheet(source, static_params={'debug': True})
+>>> str(sheet.transform())
+'<?xml version="1.0" encoding="UTF-8"?><i><b/></i>'
 "#;
 
 static TRANSFORM_DOC: &CStr = cr#"transform(source=None, params=None, mode=None, template=None, documents=None, max_items=1000000)
@@ -77,6 +97,27 @@ xsl:initial-template. A name in a namespace is '{uri}name'.
 
 documents is a dict of what doc() and document() may read, as for
 XPath.evaluate(). A result with more nodes than max_items is an XSLTError.
+
+>>> sheet = exi.xslt.Stylesheet('''
+...     <xsl:stylesheet version="3.0"
+...         xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+...       <xsl:template match="a" mode="short"><s/></xsl:template>
+...       <xsl:template name="other">
+...         <o><xsl:value-of select="doc('urn:x')"/></o></xsl:template>
+...       <xsl:template name="many">
+...         <xsl:for-each select="1 to 100"><i/></xsl:for-each></xsl:template>
+...     </xsl:stylesheet>''')
+>>> sheet.transform(doc, mode='short').document.toxml()
+'<s/>'
+>>> result = sheet.transform(template='other',
+...                          documents={'urn:x': '<r>hi</r>'})
+>>> result.document.toxml()
+'<o>hi</o>'
+>>> try:
+...     sheet.transform(template='many', max_items=10)
+... except exi.xslt.XSLTError as e:
+...     print(e.code)
+LIMIT_EXCEEDED
 "#;
 
 const XSL: &str = "http://www.w3.org/1999/XSL/Transform";
@@ -88,8 +129,8 @@ pub(super) fn error(e: exege::Error) -> PyError {
 /// A stylesheet given as a `Document`, or as XML or EXI.
 fn stylesheet(source: &ExiPyVal) -> PyResult<DomNodeHandle> {
     let msg = c"a stylesheet must be a Document, str or bytes";
-    if let Some(bytes) = source.as_bytes() {
-        return Ok(dom::document(bytes, None, false)?);
+    if source.as_bytes().is_some() {
+        return Ok(dom::document(source, None, false)?);
     }
     let doc = DomNodeHandle::arg(source, &dom::Document::TYPE_DEF, msg)?;
     Ok(DomNodeHandle { doc: doc.doc.clone(), node: doc.node })

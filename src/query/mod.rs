@@ -119,7 +119,8 @@ pub fn name(text: &str) -> PyResult<OwnedName> {
     })
 }
 
-/// The static context for `namespaces`, `base_uri`, and `static_typing`.
+/// The static context for `namespaces`, `base_uri`, and
+/// `static_typing`.
 pub fn static_context(
     namespaces: &ExiPyVal,
     base_uri: &ExiPyVal,

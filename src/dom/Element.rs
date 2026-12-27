@@ -3,7 +3,6 @@ use core::ffi::CStr;
 
 use exi::dom::{Document as ExiDocument, NodeId, NodeKind};
 
-use crate::call::ignore;
 use crate::ffi::{ExiPyMethodDef, ExiPyPropDef, ExiPyTypeDef};
 use crate::value::{ExiPyVal, PyResult};
 
@@ -127,13 +126,14 @@ Return the Attr node for attribute 'name', or None.
 
 static SET_ATTR_NODE_DOC: &CStr = c"setAttributeNode(newAttr)
 
-Attach an Attr node to this element.
+Attach an Attr node to this element. Return the one it replaces, or None.
 
 >>> import exi.dom
->>> doc = exi.dom.parseString('<a/>')
+>>> doc = exi.dom.parseString('<a x=\"0\"/>')
 >>> attr = doc.createAttribute('x')
 >>> attr.value = '1'
->>> _ = doc.documentElement.setAttributeNode(attr)
+>>> doc.documentElement.setAttributeNode(attr).value
+'0'
 >>> doc.documentElement.getAttribute('x')
 '1'
 ";
@@ -183,24 +183,41 @@ Return a NodeList of all descendant elements matching (namespaceURI, localName).
 
 static SET_ID_DOC: &CStr = cr#"setIdAttribute(name)
 
-Mark attribute 'name' as an ID attribute.
+Mark attribute 'name' as an ID attribute, for Document.getElementById().
 
 >>> import exi.dom
->>> doc = exi.dom.parseString('<a id="x1"/>')
->>> doc.documentElement.setIdAttribute('id')
+>>> doc = exi.dom.parseString('<a key="x1"/>')
+>>> doc.getElementById('x1') is None
+True
+>>> doc.documentElement.setIdAttribute('key')
+>>> doc.getElementById('x1').tagName
+'a'
 "#;
 
 static SET_ID_NS_DOC: &CStr = cr#"setIdAttributeNS(namespaceURI, localName)
 
-Mark attribute (namespaceURI, localName) as an ID attribute.
+Mark attribute (namespaceURI, localName) as an ID attribute, for
+Document.getElementById().
 
 >>> import exi.dom
->>> doc = exi.dom.parseString('<a xmlns:p="urn:x" p:id="x1"/>')
->>> doc.documentElement.setIdAttributeNS('urn:x', 'id')
+>>> doc = exi.dom.parseString('<a xmlns:p="urn:x" p:key="x1"/>')
+>>> doc.documentElement.setIdAttributeNS('urn:x', 'key')
+>>> doc.getElementById('x1').tagName
+'a'
 "#;
 
 const NAME: &CStr = c"expected str name";
 const VALUE: &CStr = c"expected str value";
+
+/// Marks an attribute as an ID for `getElementById()`.
+fn set_id(h: &DomNodeHandle, attr: PyResult<Option<NodeId>>) -> PyResult<()> {
+    let Some(attr) = attr? else {
+        let missing = &DOMException::NotFoundErr::TYPE_DEF;
+        return Err(dom_err(missing, "attribute not found"));
+    };
+    h.doc.borrow_mut().ids.insert(attr);
+    Ok(())
+}
 
 /// The attribute named by a `(name,)` argument.
 pub(super) fn named(
@@ -292,11 +309,32 @@ fn attr_arg(attr: &ExiPyVal) -> PyResult<&DomNodeHandle> {
 pub(super) fn set_attribute_node(
     h: &DomNodeHandle,
     [attr]: &[ExiPyVal; 1],
-) -> PyResult<()> {
+) -> PyResult<Option<ExiPyVal>> {
     let attr = attr_arg(attr)?;
     h.check_same_doc(attr, "wrong document")?;
-    h.tree_mut().attach_attribute(h.node, attr.node)?;
-    Ok(())
+    let attr = attr.node;
+    let owner = h.tree().parent(attr);
+    if owner == Some(h.node) {
+        return Ok(None);
+    }
+    if owner.is_some() {
+        let in_use = &DOMException::InuseAttributeErr::TYPE_DEF;
+        return Err(dom_err(in_use, "the attribute is on another element"));
+    }
+    let old = {
+        let doc = h.tree();
+        doc.name(attr).and_then(|name| doc.attribute_node(h.node, name))
+    };
+    // `attach_attribute` would free it, and Python may hold it.
+    if let Some(old) = old {
+        h.tree_mut().unlink(old);
+    }
+    let attached = h.tree_mut().attach_attribute(h.node, attr);
+    if let (Err(_), Some(old)) = (&attached, old) {
+        let _ = h.tree_mut().attach_attribute(h.node, old);
+    }
+    attached?;
+    Ok(old.map(|old| h.wrap(old)))
 }
 
 fn remove_attribute_node(
@@ -360,14 +398,16 @@ pub(super) fn get_elements_by_tag_name_ns(
 
 static SET_ATTR_NODE_NS_DOC: &CStr = c"setAttributeNodeNS(attr)
 
-Add or replace an attribute, matched by namespace and local name.
+Add or replace an attribute, matched by namespace and local name. Return the
+one it replaces, or None.
 
 >>> import exi.dom
 >>> doc = exi.dom.parseString('<a/>')
 >>> root = doc.documentElement
 >>> x = doc.createAttributeNS('urn:p', 'p:x')
 >>> x.value = '1'
->>> _ = root.setAttributeNodeNS(x)
+>>> root.setAttributeNodeNS(x) is None
+True
 >>> root.getAttributeNS('urn:p', 'x')
 '1'
 ";
@@ -392,8 +432,8 @@ static METHODS: &[ExiPyMethodDef] = methods! {
     "setAttributeNodeNS"(1) => set_attribute_node, SET_ATTR_NODE_NS_DOC;
     "getElementsByTagName"(1) => get_elements_by_tag_name, GET_ELEMS_DOC;
     "getElementsByTagNameNS"(2) => get_elements_by_tag_name_ns, GET_ELEMS_NS_DOC;
-    "setIdAttribute"(1) => ignore, SET_ID_DOC;
-    "setIdAttributeNS"(2) => ignore, SET_ID_NS_DOC;
+    "setIdAttribute"(1) => |h, args| set_id(h, named(h, args)), SET_ID_DOC;
+    "setIdAttributeNS"(2) => |h, args| set_id(h, named_ns(h, args)), SET_ID_NS_DOC;
 };
 
 static TAG_NAME_PROP_DOC: &CStr = cr#"Qualified tag name of the element.

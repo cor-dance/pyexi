@@ -335,6 +335,13 @@ pub struct ExiPyHostOps {
             ctx: *mut c_void,
         ) -> ExiPyResult,
     >,
+    pub codec: Option<
+        unsafe extern "C" fn(
+            encoding: *const ExiPyVal,
+            decode: bool,
+        ) -> ExiPyResult,
+    >,
+    pub take_unicode_error: Option<unsafe extern "C" fn() -> bool>,
 }
 
 static HOST_OPS: std::sync::OnceLock<ExiPyHostOps> =

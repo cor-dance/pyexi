@@ -3,21 +3,25 @@
 
 use alloc::boxed::Box;
 use alloc::format;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::ffi::CStr;
 
 use exi::header::{Sniff, sniff};
 use exi::xml::{XmlConfig, XmlReader};
-use exi::{OwnedEvent, OwnedValue, Reader, ReaderConfig, Step};
+use exi::{
+    ErrorKind, OwnedEvent, OwnedValue, Position, Reader, ReaderConfig, Step,
+};
 
 use crate::codec::{OwnGrammars, end_of, leftover, lexical};
 use crate::value::{ExiPyErr, ExiPyVal, PyError, PyResult};
 
-use super::Locator::LocatorState;
+use super::Locator::{LocatorState, Place};
 use super::SAXParseException;
 use super::XMLReader::XMLReaderState;
-use super::host::{HostRef, new_exception, notify, raise_obj};
+use super::host::{Decoder, HostRef, new_exception, notify, raise_obj};
 use super::scope::Scope;
 use super::tag::{
     PendingStartTag, TagName, XMLNS, attributes, attributes_ns, or_none,
@@ -37,12 +41,34 @@ enum Next {
     End,
 }
 
+/// What [`ParserEngine::decode`] made of some input.
+enum Decoded {
+    AsItIs,
+    Text(String),
+    Bad(exi::Error),
+}
+
+/// EXI has no lines or columns, so those are -1.
+fn place(at: Position) -> Place {
+    match at.line {
+        0 => (-1, -1),
+        line => (line as isize, at.column as isize),
+    }
+}
+
 /// A reader with the strings and grammars it borrows.
 pub(super) struct ParserEngine {
     // Before `grammars`, so it drops first.
     input: Input,
     grammars: Option<OwnGrammars>,
+    /// What the source, or else `property_encoding`, says that `bytes`
+    /// of XML are in.
+    encoding: Option<String>,
+    decoder: Option<Decoder>,
     pending: Option<PendingStartTag>,
+    /// Where the event that a handler is told of ends. The document's
+    /// `Locator` reads it.
+    at: Rc<Cell<Place>>,
     scope: Scope,
     /// The qualified names of the open elements. EXI does not always
     /// keep a prefix, so an end tag repeats what the start tag had.
@@ -61,7 +87,10 @@ impl ParserEngine {
         Self {
             input: Input::Unknown(Vec::new()),
             grammars: None,
+            encoding: None,
+            decoder: None,
             pending: None,
+            at: Rc::new(Cell::new((-1, -1))),
             scope: Scope::default(),
             open: Vec::new(),
             fed: 0,
@@ -79,6 +108,7 @@ impl ParserEngine {
     fn start(
         &mut self,
         data: &[u8],
+        is_text: bool,
         eof: bool,
         schema: Option<&[u8]>,
     ) -> exi::Result<Option<Vec<u8>>> {
@@ -99,11 +129,37 @@ impl ParserEngine {
         self.input = if is_exi {
             Input::Exi(Box::new(Reader::new(ReaderConfig::new(grammars))?))
         } else {
-            let config = XmlConfig::new().report_doctype(true);
+            let is_decoded = is_text || self.encoding.is_some();
+            let config = XmlConfig::new()
+                .report_doctype(true)
+                .ignore_declared_encoding(is_decoded);
             Input::Xml(Box::new(XmlReader::new(config, grammars)))
         };
         self.grammars = Some(own);
         Ok(Some(head))
+    }
+
+    /// The text of `data`, if this has to decode it.
+    fn decode(&mut self, data: &[u8], eof: bool) -> PyResult<Decoded> {
+        let (Some(encoding), Input::Xml(reader)) =
+            (&self.encoding, &self.input)
+        else {
+            return Ok(Decoded::AsItIs);
+        };
+        if self.decoder.is_none() && !data.is_empty() {
+            self.decoder = Some(Decoder::new(encoding)?);
+        }
+        let Some(decoder) = &self.decoder else {
+            return Ok(Decoded::AsItIs);
+        };
+        Ok(match decoder.decode(data, eof)? {
+            Some(text) => Decoded::Text(text),
+            None => {
+                let msg = "the input is not in the encoding given for it";
+                let e = exi::Error::new(ErrorKind::Xml, msg);
+                Decoded::Bad(e.at(reader.position()))
+            }
+        })
     }
 
     /// Feeds what fits and returns how much that was.
@@ -133,6 +189,14 @@ impl ParserEngine {
             Input::Unknown(_) => {}
             Input::Xml(reader) => reader.end_input(),
             Input::Exi(reader) => reader.end_input(),
+        }
+    }
+
+    /// Where the input that was read ends.
+    fn position(&self) -> Place {
+        match &self.input {
+            Input::Xml(reader) => place(reader.position()),
+            _ => (-1, -1),
         }
     }
 
@@ -206,23 +270,30 @@ impl<'a> Run<'a> {
         Ok(Self { reader, engine })
     }
 
+    /// Reads `bytes` in the encoding that a source gives, if it does.
+    pub(super) fn encoded(mut self, encoding: Option<String>) -> Self {
+        self.engine.encoding = encoding;
+        self
+    }
+
     /// Keeps the document for the next call.
     pub(super) fn keep(mut self) {
         let engine = core::mem::replace(&mut self.engine, ParserEngine::new());
         self.reader.engine.set(Some(engine));
     }
 
-    fn locator(&self, line: isize, column: isize) -> ExiPyVal {
+    fn locator(&self, at: Rc<Cell<Place>>) -> ExiPyVal {
         let (public_id, system_id) =
             (self.reader.public_id.get(), self.reader.system_id.get());
-        LocatorState { line, column, public_id, system_id }.into_object()
+        LocatorState { at, public_id, system_id }.into_object()
     }
 
     /// Parses `data`, the last of the input if `eof`, and calls the
-    /// handlers.
+    /// handlers. `is_text` is for what was a `str`.
     pub(super) fn feed_bytes(
         &mut self,
         data: &[u8],
+        is_text: bool,
         eof: bool,
     ) -> PyResult<()> {
         let engine = &mut self.engine;
@@ -237,12 +308,29 @@ impl<'a> Run<'a> {
         let mut data = data;
         if matches!(engine.input, Input::Unknown(_)) {
             let schema = self.reader.schema.get();
-            match engine.start(data, eof, schema.as_deref()) {
+            let given = engine.encoding.take();
+            engine.encoding = given.or_else(|| self.reader.encoding.get());
+            match engine.start(data, is_text, eof, schema.as_deref()) {
                 Ok(Some(bytes)) => head = bytes,
                 Ok(None) => return Ok(()),
                 Err(e) => return self.fatal_error(e),
             }
             data = &head;
+        }
+        let text;
+        if !is_text {
+            match engine.decode(data, eof) {
+                Ok(Decoded::AsItIs) => {}
+                Ok(Decoded::Text(decoded)) => {
+                    text = decoded;
+                    data = text.as_bytes();
+                }
+                Ok(Decoded::Bad(e)) => return self.fatal_error(e),
+                Err(e) => {
+                    engine.failed = true;
+                    return Err(e);
+                }
+            }
         }
         loop {
             let engine = &mut self.engine;
@@ -283,15 +371,9 @@ impl<'a> Run<'a> {
     }
 
     /// Passes a `SAXParseException` to the error handler, or raises it.
-    /// EXI has no lines or columns, so those are -1.
     fn fatal_error(&mut self, e: exi::Error) -> PyResult<()> {
         self.engine.failed = true;
-        let at = e.position();
-        let (line, column) = match at.line {
-            0 => (-1, -1),
-            line => (line as isize, at.column as isize),
-        };
-        let locator = self.locator(line, column);
+        let locator = self.locator(Rc::new(Cell::new(place(e.position()))));
         let exc = new_exception(
             &SAXParseException::TYPE_DEF,
             &[format!("{e}").into(), ExiPyVal::NONE, locator],
@@ -345,13 +427,12 @@ impl<'a> Run<'a> {
         ) {
             self.flush_pending()?;
         }
+        self.engine.at.set(self.engine.position());
         let content = &self.reader.content_handler.get();
         let lexical_handler = &self.reader.lexical_handler.get();
         match event {
             OwnedEvent::StartDocument => {
-                let is_exi = self.engine.is_exi();
-                let (line, column) = if is_exi { (-1, -1) } else { (1, 0) };
-                let locator = || [self.locator(line, column)];
+                let locator = || [self.locator(self.engine.at.clone())];
                 send(content, c"setDocumentLocator", locator)?;
                 send(
                     &self.reader.content_handler.get(),

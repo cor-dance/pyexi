@@ -14,6 +14,8 @@ An error in a stylesheet, or while it runs.
 ... except exi.xslt.XSLTError as e:
 ...     print(e.code)
 XTSE0150
+>>> exi.xslt.XSLTError(msg='bad', code='XPST0003').code
+'XPST0003'
 ";
 
 /// Type descriptor for `exi.xslt.XSLTError`.

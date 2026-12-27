@@ -59,10 +59,9 @@ pub static TYPE_DEF: ExiPyTypeDef = ExiPyTypeDef {
     ..exception(c"DOMException", c"exi.dom.DOMException", DOC)
 };
 
-/// The subclasses: name, code, what raises it, and the message and code
-/// number in its example.
+/// The subclasses: name, code, what raises it, and its example.
 macro_rules! subclasses {
-    ($($name:ident = $code:ident, $doc:literal, $msg:literal, $n:literal;)*) => {
+    ($($name:ident = $code:ident, $doc:literal, $example:literal;)*) => {
         $(pub mod $name {
             use super::*;
             use crate::call::cstr;
@@ -77,9 +76,7 @@ macro_rules! subclasses {
                     cstr(concat!("exi.dom.", stringify!($name), "\0")),
                     cstr(concat!(
                         "DOMException raised when ", $doc,
-                        ".\n\n    >>> import exi.dom\n    >>> exi.dom.",
-                        stringify!($name), "('", $msg, "').code\n    ",
-                        $n, "\n\0",
+                        ".\n\n>>> import exi.dom\n", $example, "\0",
                     )),
                 )
             };
@@ -89,27 +86,86 @@ macro_rules! subclasses {
 
 subclasses! {
     IndexSizeErr = INDEX_SIZE_ERR,
-        "an index or size is negative or out of range", "bad index", 1;
+        "an index or size is negative or out of range",
+        r#">>> doc = exi.dom.parseString('<a>text</a>')
+>>> try:
+...     doc.documentElement.firstChild.splitText(9)
+... except exi.dom.IndexSizeErr as e:
+...     print(e.code)
+1
+"#;
     HierarchyRequestErr = HIERARCHY_REQUEST_ERR,
-        "a node is inserted somewhere it doesn't belong", "invalid child", 3;
+        "a node is inserted somewhere it doesn't belong",
+        r#">>> doc = exi.dom.parseString('<a>text</a>')
+>>> try:
+...     doc.appendChild(doc.createElement('b'))
+... except exi.dom.HierarchyRequestErr as e:
+...     print(e.code)
+3
+"#;
     WrongDocumentErr = WRONG_DOCUMENT_ERR,
         "a node is used in a different document than its owner",
-        "wrong doc", 4;
+        r#">>> doc = exi.dom.parseString('<a>text</a>')
+>>> b = exi.dom.Document().createElement('b')
+>>> try:
+...     doc.documentElement.appendChild(b)
+... except exi.dom.WrongDocumentErr as e:
+...     print(e.code)
+4
+"#;
     InvalidCharacterErr = INVALID_CHARACTER_ERR,
-        "an invalid or illegal XML character is specified", "bad char", 5;
+        "an invalid or illegal XML character is specified",
+        r#">>> exi.dom.InvalidCharacterErr('bad char').code
+5
+"#;
     NotFoundErr = NOT_FOUND_ERR,
-        "a referenced node does not exist", "missing", 8;
+        "a referenced node does not exist",
+        r#">>> doc = exi.dom.parseString('<a>text</a>')
+>>> try:
+...     doc.documentElement.removeChild(doc.createElement('b'))
+... except exi.dom.NotFoundErr as e:
+...     print(e.code)
+8
+"#;
     NotSupportedErr = NOT_SUPPORTED_ERR,
         "the implementation does not support the requested operation",
-        "unsupported", 9;
+        r#">>> exi.dom.NotSupportedErr('unsupported').code
+9
+"#;
     InuseAttributeErr = INUSE_ATTRIBUTE_ERR,
-        "an attribute already in use is added elsewhere", "in use", 10;
+        "an attribute already in use is added elsewhere",
+        r#">>> doc = exi.dom.parseString('<a x="1"><b/></a>')
+>>> x = doc.documentElement.getAttributeNode('x')
+>>> try:
+...     doc.documentElement.firstChild.setAttributeNode(x)
+... except exi.dom.InuseAttributeErr as e:
+...     print(e.code)
+10
+"#;
     InvalidStateErr = INVALID_STATE_ERR,
-        "an object is not in a valid state", "bad state", 11;
+        "an object is not in a valid state",
+        r#">>> exi.dom.InvalidStateErr('bad state').code
+11
+"#;
     SyntaxErr = SYNTAX_ERR,
-        "an invalid or illegal string is specified", "syntax", 12;
+        "an invalid or illegal string is specified",
+        r#">>> try:
+...     exi.dom.parseString('<a>')
+... except exi.dom.SyntaxErr as e:
+...     print(e.code)
+12
+"#;
     NamespaceErr = NAMESPACE_ERR,
-        "an operation violates XML namespace rules", "bad ns", 14;
+        "an operation violates XML namespace rules",
+        r#">>> exi.dom.NamespaceErr('bad ns').code
+14
+"#;
     ValidationErr = VALIDATION_ERR,
-        "a schema or validation check fails", "invalid", 16;
+        "a schema or validation check fails",
+        r#">>> try:
+...     exi.dom.parseString('<a/>', schema='<not-a-schema/>')
+... except exi.dom.ValidationErr as e:
+...     print(e.code)
+16
+"#;
 }

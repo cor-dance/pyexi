@@ -1414,6 +1414,42 @@ static ExiPyResult host_list_foreach(void *list, ExiPyDictIterFn cb, void *ctx) 
     return res;
 }
 
+static ExiPyResult host_codec(const ExiPyVal *encoding, bool decode) {
+    ExiPyResult res;
+    memset(&res, 0, sizeof(res));
+    res.err = EXI_PY_ERR_PY;
+    PyObject *name = val_to_py(*encoding);
+    if (name == NULL) {
+        return res;
+    }
+    Py_ssize_t len = 0;
+    const char *text = PyUnicode_AsUTF8AndSize(name, &len);
+    PyObject *codec = NULL;
+    if (text != NULL && strlen(text) != (size_t)len) {
+        PyErr_SetString(PyExc_ValueError, "embedded null character");
+    } else if (text != NULL) {
+        codec = decode ? PyCodec_IncrementalDecoder(text, "strict")
+                       : PyCodec_IncrementalEncoder(text, "xmlcharrefreplace");
+    }
+    Py_DECREF(name);
+    if (codec == NULL) {
+        return res;
+    }
+    res.err = EXI_PY_OK;
+    res.val.tag = EXI_PY_VAL_PYOBJ;
+    res.val.ptr = (void *)codec;
+    res.val.cap = 1;
+    return res;
+}
+
+static bool host_take_unicode_error(void) {
+    if (PyErr_Occurred() == NULL || !PyErr_ExceptionMatches(PyExc_UnicodeError)) {
+        return false;
+    }
+    PyErr_Clear();
+    return true;
+}
+
 static const ExiPyHostOps g_host_ops = {
     .incref = host_incref,
     .decref = host_decref,
@@ -1435,6 +1471,8 @@ static const ExiPyHostOps g_host_ops = {
     .inspect = host_inspect,
     .new_list = host_new_list,
     .list_foreach = host_list_foreach,
+    .codec = host_codec,
+    .take_unicode_error = host_take_unicode_error,
 };
 
 PyMODINIT_FUNC PyInit_exi(void) {

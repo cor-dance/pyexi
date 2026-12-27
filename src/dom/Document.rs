@@ -1,3 +1,4 @@
+use alloc::collections::BTreeSet;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -149,7 +150,8 @@ Return a NodeList of all elements matching (namespaceURI, localName).
 
 static GET_BY_ID_DOC: &CStr = cr#"getElementById(elementId)
 
-Return the first element with an 'id' or 'xml:id' attribute matching elementId, or None.
+Return the first element with an 'id' or 'xml:id' attribute matching elementId,
+or one that setIdAttribute() marked, or None.
 
 >>> import exi.dom
 >>> doc = exi.dom.parseString('<a><b id="target"/></a>')
@@ -158,7 +160,7 @@ Return the first element with an 'id' or 'xml:id' attribute matching elementId, 
 "#;
 
 static TOEXI_DOC: &CStr =
-    c"toexi(schema=None, strict=False, coding='bit-packed', preserve=())
+    cr#"toexi(schema=None, strict=False, coding='bit-packed', preserve=())
 
 Serialize this Document to EXI bytes.
 
@@ -175,7 +177,28 @@ processing instructions, the DTD and prefixes unless preserve names them:
 >>> doc = exi.dom.parseString('<a><!--note--></a>')
 >>> exi.dom.parseString(doc.toexi(preserve=['comments'])).toxml()
 '<a><!--note--></a>'
-";
+
+A schema makes the EXI smaller, and its reader needs the same one. strict
+allows only what is valid by it:
+
+>>> xsd = '''<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+...     <xs:element name="n" type="xs:int"/></xs:schema>'''
+>>> doc = exi.dom.parseString('<n>007</n>')
+>>> packet = doc.toexi(schema=xsd, strict=True)
+>>> len(packet) < len(doc.toexi())
+True
+>>> exi.dom.parseString(packet, schema=xsd).toxml()
+'<n>7</n>'
+>>> packet = doc.toexi(schema=xsd, preserve=['lexical'])
+>>> exi.dom.parseString(packet, schema=xsd).toxml()
+'<n>007</n>'
+
+Compression is for larger documents:
+
+>>> doc = exi.dom.parseString('<r>' + '<x>some text</x>' * 100 + '</r>')
+>>> len(doc.toexi(coding='compression')) < len(doc.toexi())
+True
+"#;
 
 const DATA: &CStr = c"data must be str";
 
@@ -262,20 +285,29 @@ fn import_node(h: &DomNodeHandle, [node, deep]: &[ExiPyVal; 2]) -> PyResult {
 
 const XML_ID: (&str, &str) = ("http://www.w3.org/XML/1998/namespace", "id");
 
-/// The first element below `node` whose `id` or `xml:id` is `id`.
+/// The first element below `node` with an `id`, an `xml:id` or an
+/// attribute in `marked` that is `id`.
 fn find_id(
     doc: &ExiDocument<'static>,
+    marked: &BTreeSet<NodeId>,
     node: NodeId,
     id: &str,
 ) -> Option<NodeId> {
+    let is_id = |k| {
+        !marked.is_empty()
+            && doc
+                .attributes(k)
+                .any(|a| marked.contains(&a) && doc.content(a) == id)
+    };
     doc.children(node).filter(|&k| doc.kind(k) == NodeKind::Element).find_map(
         |k| {
             if doc.attribute(k, "id").as_deref() == Some(id)
                 || doc.attribute(k, XML_ID).as_deref() == Some(id)
+                || is_id(k)
             {
                 return Some(k);
             }
-            find_id(doc, k, id)
+            find_id(doc, marked, k, id)
         },
     )
 }
@@ -285,7 +317,7 @@ fn get_element_by_id(
     [id]: &[ExiPyVal; 1],
 ) -> PyResult<Option<ExiPyVal>> {
     let id = id.text(c"elementId must be str")?;
-    let found = find_id(&h.tree(), h.node, id);
+    let found = find_id(&h.tree(), &h.doc.borrow().ids, h.node, id);
     Ok(found.map(|n| h.wrap(n)))
 }
 

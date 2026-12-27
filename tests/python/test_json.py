@@ -114,3 +114,58 @@ def test_errors():
         json.to_exi("{}", coding="unknown")
     with pytest.raises(ValueError):
         json.from_exi(b"\x80", coding="unknown")
+
+
+@pytest.mark.parametrize(
+    "coding",
+    ["bit-packed", "byte-aligned", "pre-compression", "compression"],
+)
+@pytest.mark.parametrize("header_options", [False, True])
+@pytest.mark.parametrize("size", [1, 3, 3000])
+def test_input_after_a_message_is_an_error(coding, header_options, size):
+    # A second message used to be dropped without a word.
+    text = "[" + ",".join(map(str, range(size))) + "]"
+    message = json.to_exi(text, coding, header_options)
+    given = None if header_options else coding
+    assert json.from_exi(message, given) == text
+    for rest in (message, b"\0", b"junk" * 3000):
+        with pytest.raises(json.JSONError, match="input after the end"):
+            json.from_exi(message + rest, given)
+
+
+def test_truncated_input():
+    text = '{"a":[1,"x",true]}'
+    for coding in ("bit-packed", "byte-aligned", "compression"):
+        message = json.to_exi(text, coding=coding)
+        for end in range(len(message)):
+            with pytest.raises(json.JSONError):
+                json.from_exi(message[:end], coding=coding)
+
+
+def test_input_in_another_coding():
+    message = json.to_exi('{"a":[1,"x"]}')
+    for coding in ("byte-aligned", "pre-compression", "compression"):
+        with pytest.raises(json.JSONError):
+            json.from_exi(message, coding=coding)
+    # A header with options says what the coding is.
+    message = json.to_exi("[1]", "compression", header_options=True)
+    assert json.from_exi(message, coding="byte-aligned") == "[1]"
+
+
+def test_surrogates():
+    assert json.from_exi(json.to_exi('"\\ud83d\\ude00"')) == '"\U0001f600"'
+    with pytest.raises(json.JSONError, match="surrogate"):
+        json.to_exi('"\\ud800"')
+
+
+def test_repeated_keys_are_kept():
+    text = '{"a":1,"a":2}'
+    assert json.from_exi(json.to_exi(text)) == text
+
+
+def test_nesting():
+    text = "[" * 100 + "]" * 100
+    assert json.from_exi(json.to_exi(text)) == text
+    for depth in (5_000, 100_000):
+        with pytest.raises(json.JSONError, match="nesting"):
+            json.to_exi("[" * depth + "]" * depth)

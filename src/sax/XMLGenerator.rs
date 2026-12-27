@@ -16,6 +16,8 @@ use super::host::{HostRef, get_stdout};
 static DOC: &CStr = cr#"XMLGenerator(out=None, encoding='iso-8859-1', short_empty_elements=False)
 
 SAX ContentHandler (and LexicalHandler) that writes XML events to a stream.
+A binary stream gets bytes in encoding, which may be any that Python knows. A
+text stream gets str, and encoding is only declared.
 
 >>> import io, exi.sax
 >>> buf = io.StringIO()
@@ -27,6 +29,10 @@ SAX ContentHandler (and LexicalHandler) that writes XML events to a stream.
 >>> g.endDocument()
 >>> buf.getvalue()
 '<?xml version="1.0" encoding="utf-8"?>\n<item id="1">hello</item>'
+>>> out = io.BytesIO()
+>>> exi.sax.parseString('<a>\u00e9 \u20ac</a>', exi.sax.XMLGenerator(out))
+>>> out.getvalue()
+b'<?xml version="1.0" encoding="iso-8859-1"?>\n<a>\xe9 &#8364;</a>'
 "#;
 
 static START_DOC_DOC: &CStr = c"startDocument()
@@ -209,13 +215,13 @@ fn new([out, encoding, short_empty_elements]: &[ExiPyVal; 3]) -> PyResult {
         ))?,
         None => get_stdout()?,
     };
-    let encoding = encoding
+    let encoding: String = encoding
         .opt_text(c"encoding must be a string")?
         .unwrap_or("iso-8859-1")
         .into();
     // Checked, then ignored: empty elements are always written short.
     short_empty_elements.flag(c"short_empty_elements must be a bool")?;
-    let out = PyOutSink::new(out);
+    let out = PyOutSink::encoded(out, &encoding)?;
     let config = XmlWriterConfig::new().prefixes(PrefixPolicy::FromEvents);
     let writer = XmlWriter::new(out.clone(), config);
     let generator = Shared::new(Generator::new(writer, out, None));

@@ -1,4 +1,6 @@
+use alloc::rc::Rc;
 use alloc::string::String;
+use core::cell::Cell;
 use core::ffi::CStr;
 
 use crate::call::free;
@@ -53,9 +55,13 @@ Return the system identifier for the current event.
 True
 ";
 
+/// The line and column of a place in the input. Each is -1 if there are
+/// none, as in EXI.
+pub type Place = (isize, isize);
+
 pub struct LocatorState {
-    pub line: isize,
-    pub column: isize,
+    /// The parser moves this on with each event.
+    pub at: Rc<Cell<Place>>,
     pub public_id: Option<String>,
     pub system_id: Option<String>,
 }
@@ -67,13 +73,13 @@ impl LocatorState {
 }
 
 fn new(_: &[ExiPyVal; 0]) -> ExiPyVal {
-    LocatorState { line: -1, column: -1, public_id: None, system_id: None }
-        .into_object()
+    let at = Rc::new(Cell::new((-1, -1)));
+    LocatorState { at, public_id: None, system_id: None }.into_object()
 }
 
 static METHODS: &[ExiPyMethodDef] = methods! {
-    "getColumnNumber"(0) => |l: &LocatorState, _| l.column, GET_COL_DOC;
-    "getLineNumber"(0) => |l: &LocatorState, _| l.line, GET_LINE_DOC;
+    "getColumnNumber"(0) => |l: &LocatorState, _| l.at.get().1, GET_COL_DOC;
+    "getLineNumber"(0) => |l: &LocatorState, _| l.at.get().0, GET_LINE_DOC;
     "getPublicId"(0) => |l: &LocatorState, _| l.public_id.clone(), GET_PUBLIC_DOC;
     "getSystemId"(0) => |l: &LocatorState, _| l.system_id.clone(), GET_SYSTEM_DOC;
 };

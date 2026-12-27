@@ -192,6 +192,10 @@ typedef struct {
     ExiPyResult (*new_list)(size_t argc, const ExiPyVal *argv);
     /* Each index and item of a list or tuple. */
     ExiPyResult (*list_foreach)(void *list, ExiPyDictIterFn cb, void *ctx);
+    /* An incremental decoder or encoder from Python's codecs. */
+    ExiPyResult (*codec)(const ExiPyVal *encoding, bool decode);
+    /* Clears a pending UnicodeError. False if there is none. */
+    bool (*take_unicode_error)(void);
 } ExiPyHostOps;
 
 void exi_py_register_host_ops(const ExiPyHostOps *ops);

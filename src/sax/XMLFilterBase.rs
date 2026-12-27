@@ -6,8 +6,9 @@ use crate::call::free;
 use crate::ffi::{ExiPyMethodDef, ExiPyTypeDef};
 use crate::value::{ExiPyVal, PyError, PyResult};
 
+use super::ErrorHandler::raise;
 use super::XMLReader::{self, Setting, XMLReaderState};
-use super::host::{HostRef, notify};
+use super::host::{HostRef, call_method, notify};
 
 static DOC: &CStr = c"XMLFilterBase(parent=None)
 
@@ -23,6 +24,15 @@ Base class for SAX2 filters that sit between an XMLReader and client handlers.
 >>> flt.setContentHandler(exi.sax.XMLGenerator(buf))
 >>> flt.parse(io.StringIO('<a>hello</a>'))
 >>> 'HELLO' in buf.getvalue()
+True
+
+Without a parent here, set one before parse():
+
+>>> flt = exi.sax.XMLFilterBase()
+>>> flt.getParent() is None
+True
+>>> flt.setParent(parent)
+>>> exi.sax.XMLFilterBase(parent=flt).getParent() is flt
 True
 ";
 
@@ -47,14 +57,18 @@ Set the parent XMLReader.
 True
 ";
 
-static PARSE_DOC: &CStr = c"parse(source)
+static PARSE_DOC: &CStr = cr#"parse(source)
 
 Parse a document through the parent XMLReader.
 
 >>> import io, exi.sax
+>>> buf = io.StringIO()
 >>> f = exi.sax.XMLFilterBase(exi.sax.make_parser())
+>>> f.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
 >>> f.parse(io.StringIO('<a/>'))
-";
+>>> buf.getvalue()
+'<?xml version="1.0" encoding="utf-8"?>\n<a/>'
+"#;
 
 /// `reader` is first: the methods of `XMLReader` read this as theirs.
 #[repr(C)]
@@ -102,6 +116,39 @@ fn forward<const N: usize>(
     match filter.reader.content_handler.get() {
         Some(handler) => notify(&handler, method, args),
         None => Ok(()),
+    }
+}
+
+/// Passes a report on to the error handler, or does what
+/// `ErrorHandler` does.
+fn report(
+    filter: &FilterRepr,
+    method: &CStr,
+    args: &[ExiPyVal; 1],
+) -> PyResult<()> {
+    match filter.reader.error_handler.get() {
+        Some(handler) => notify(&handler, method, args),
+        None if method == c"warning" => Ok(()),
+        None => raise((), args),
+    }
+}
+
+/// Passes a declaration on to the DTD handler.
+fn declare<const N: usize>(
+    filter: &FilterRepr,
+    method: &CStr,
+    args: &[ExiPyVal; N],
+) -> PyResult<()> {
+    match filter.reader.dtd_handler.get() {
+        Some(handler) => notify(&handler, method, args),
+        None => Ok(()),
+    }
+}
+
+fn resolve_entity(filter: &FilterRepr, args: &[ExiPyVal; 2]) -> PyResult {
+    match filter.reader.entity_resolver.get() {
+        Some(resolver) => call_method(&resolver, c"resolveEntity", args),
+        None => Ok(args[1]),
     }
 }
 
@@ -303,6 +350,92 @@ Pass the event on to the content handler.
 nbsp
 ";
 
+static ERROR_DOC: &CStr = c"error(exception)
+
+Pass a recoverable error on to the error handler. Without one, raise it.
+
+>>> import exi.sax
+>>> exi.sax.XMLFilterBase().error(exi.sax.SAXException('recoverable'))
+Traceback (most recent call last):
+...
+exi.sax.SAXException: recoverable
+";
+
+static FATAL_ERROR_DOC: &CStr = c"fatalError(exception)
+
+Pass an error that ends the document on to the error handler. Without one,
+raise it.
+
+>>> import exi.sax
+>>> class Errors(exi.sax.ErrorHandler):
+...     def fatalError(self, exception):
+...         print('line', exception.getLineNumber())
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setErrorHandler(Errors())
+>>> f.fatalError(exi.sax.SAXParseException('bad', None, exi.sax.Locator()))
+line -1
+";
+
+static WARNING_DOC: &CStr = c"warning(exception)
+
+Pass a warning on to the error handler. Without one, ignore it.
+
+>>> import exi.sax
+>>> class Errors(exi.sax.ErrorHandler):
+...     def warning(self, exception):
+...         print(exception)
+>>> f = exi.sax.XMLFilterBase()
+>>> f.warning(exi.sax.SAXException('minor'))
+>>> f.setErrorHandler(Errors())
+>>> f.warning(exi.sax.SAXException('minor'))
+minor
+";
+
+static NOTATION_DECL_DOC: &CStr = c"notationDecl(name, publicId, systemId)
+
+Pass the event on to the DTD handler.
+
+>>> import exi.sax
+>>> class Handler(exi.sax.DTDHandler):
+...     def notationDecl(self, name, publicId, systemId):
+...         print(name, systemId)
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setDTDHandler(Handler())
+>>> f.notationDecl('gif', None, 'gif.exe')
+gif gif.exe
+";
+
+static UNPARSED_ENTITY_DECL_DOC: &CStr =
+    c"unparsedEntityDecl(name, publicId, systemId, ndata)
+
+Pass the event on to the DTD handler.
+
+>>> import exi.sax
+>>> class Handler(exi.sax.DTDHandler):
+...     def unparsedEntityDecl(self, name, publicId, systemId, ndata):
+...         print(name, systemId, ndata)
+>>> f = exi.sax.XMLFilterBase()
+>>> f.setDTDHandler(Handler())
+>>> f.unparsedEntityDecl('logo', None, 'logo.gif', 'gif')
+logo logo.gif gif
+";
+
+static RESOLVE_ENTITY_DOC: &CStr = c"resolveEntity(publicId, systemId)
+
+Ask the entity resolver. Without one, return systemId.
+
+>>> import exi.sax
+>>> class Resolver(exi.sax.EntityResolver):
+...     def resolveEntity(self, publicId, systemId):
+...         return 'local/' + systemId
+>>> f = exi.sax.XMLFilterBase()
+>>> f.resolveEntity(None, 'a.dtd')
+'a.dtd'
+>>> f.setEntityResolver(Resolver())
+>>> f.resolveEntity(None, 'a.dtd')
+'local/a.dtd'
+";
+
 static METHODS: &[ExiPyMethodDef] = methods! {
     "getParent"(0) => |f: &FilterRepr, _| f.parent.get(), GET_PARENT_DOC;
     "setParent"(1) => |f: &FilterRepr, [parent]| {
@@ -348,6 +481,20 @@ static METHODS: &[ExiPyMethodDef] = methods! {
     "skippedEntity"(1, COUNT) => |f, args| {
         forward(f, c"skippedEntity", args)
     }, SKIPPED_ENTITY_DOC;
+    "error"(1, COUNT) => |f, args| report(f, c"error", args), ERROR_DOC;
+    "fatalError"(1, COUNT) => |f, args| {
+        report(f, c"fatalError", args)
+    }, FATAL_ERROR_DOC;
+    "warning"(1, COUNT) => |f, args| {
+        report(f, c"warning", args)
+    }, WARNING_DOC;
+    "notationDecl"(3, COUNT) => |f, args| {
+        declare(f, c"notationDecl", args)
+    }, NOTATION_DECL_DOC;
+    "unparsedEntityDecl"(4, COUNT) => |f, args| {
+        declare(f, c"unparsedEntityDecl", args)
+    }, UNPARSED_ENTITY_DECL_DOC;
+    "resolveEntity"(2, COUNT) => resolve_entity, RESOLVE_ENTITY_DOC;
 };
 
 /// Type descriptor for `exi.sax.XMLFilterBase`.

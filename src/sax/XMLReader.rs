@@ -52,14 +52,18 @@ bytes of the input tell which it is.
 3
 ";
 
-static PARSE_DOC: &CStr = c"parse(source)
+static PARSE_DOC: &CStr = cr#"parse(source)
 
 Parse an XML or EXI document from a filename, InputSource, or file-like object.
 
 >>> import io, exi.sax
+>>> buf = io.StringIO()
 >>> r = exi.sax.XMLReader()
+>>> r.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
 >>> r.parse(io.StringIO('<root/>'))
-";
+>>> buf.getvalue()
+'<?xml version="1.0" encoding="utf-8"?>\n<root/>'
+"#;
 
 static GET_CH_DOC: &CStr = c"getContentHandler()
 
@@ -185,7 +189,7 @@ Return the current value for property 'name'.
 True
 ";
 
-static SET_PROPERTY_DOC: &CStr = c"setProperty(name, value)
+static SET_PROPERTY_DOC: &CStr = cr#"setProperty(name, value)
 
 Set the value of property 'name'. property_schema is the schema that EXI
 input was written with: XSD text, or the bytes of an .exig file.
@@ -196,7 +200,18 @@ input was written with: XSD text, or the bytes of an .exig file.
 >>> r.setProperty('http://xml.org/sax/properties/lexical-handler', lh)
 >>> r.getProperty('http://xml.org/sax/properties/lexical-handler') is lh
 True
-";
+
+>>> xsd = '''<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+...     <xs:element name="n" type="xs:int"/></xs:schema>'''
+>>> import io, exi.dom
+>>> packet = exi.dom.parseString('<n>7</n>').toexi(schema=xsd)
+>>> buf = io.StringIO()
+>>> r.setContentHandler(exi.sax.XMLGenerator(buf, 'utf-8'))
+>>> r.setProperty(exi.sax.property_schema, xsd)
+>>> r.parse(io.BytesIO(packet))
+>>> buf.getvalue()
+'<?xml version="1.0" encoding="utf-8"?>\n<n>7</n>'
+"#;
 
 #[derive(Default)]
 pub struct XMLReaderState {
@@ -243,17 +258,17 @@ impl XMLReaderState {
     }
 
     /// Parses more input, which `feed` passes to the parser.
-    pub(super) fn feed(&self, data: &[u8]) -> PyResult<()> {
+    pub(super) fn feed(&self, data: &[u8], is_text: bool) -> PyResult<()> {
         let mut run = Run::new(self)?;
-        let result = run.feed_bytes(data, false);
+        let result = run.feed_bytes(data, is_text, false);
         run.keep();
         result
     }
 
     /// Parses the last of the input and gets ready for another
     /// document.
-    pub(super) fn finish(&self, data: &[u8]) -> PyResult<()> {
-        Run::new(self)?.feed_bytes(data, true)
+    pub(super) fn finish(&self, data: &[u8], is_text: bool) -> PyResult<()> {
+        Run::new(self)?.feed_bytes(data, is_text, true)
     }
 
     pub(super) fn reset(&self) -> PyResult<()> {
@@ -267,14 +282,15 @@ impl XMLReaderState {
             let source = unsafe { &*source.ptr.cast::<InputSourceState>() };
             self.system_id.set(source.system_id.clone());
             self.public_id.set(source.public_id.clone());
+            let encoding = source.encoding.clone();
             let streams = [&source.byte_stream, &source.char_stream];
             if let Some(stream) = streams.into_iter().flatten().next().cloned()
             {
                 // Cloned, because a handler may change the source.
-                return self.parse_stream(&stream);
+                return self.parse_stream(&stream, encoding);
             }
             if let Some(path) = self.system_id.get() {
-                return self.parse_file(&path);
+                return self.parse_file(&path, encoding);
             }
             return Err(PyError::new(
                 ExiPyErr::ValueError,
@@ -283,7 +299,7 @@ impl XMLReaderState {
         }
         if let Some(path) = source.as_utf8() {
             self.system_id.set(Some(path.into()));
-            return self.parse_file(path);
+            return self.parse_file(path, None);
         }
         match source.tag {
             ExiPyValTag::PyObj => HostRef::from_val(source),
@@ -292,29 +308,37 @@ impl XMLReaderState {
         .ok_or(PyError::type_error(
             c"parse() expected filename, InputSource, or file-like object",
         ))
-        .and_then(|stream| self.parse_stream(&stream))
+        .and_then(|stream| self.parse_stream(&stream, None))
     }
 
-    fn parse_file(&self, path: &str) -> PyResult<()> {
+    fn parse_file(
+        &self,
+        path: &str,
+        encoding: Option<String>,
+    ) -> PyResult<()> {
         let bytes = std::fs::read(path)
             .map_err(|_| PyError::runtime(c"failed to read file"))?;
-        self.finish(&bytes)
+        Run::new(self)?.encoded(encoding).feed_bytes(&bytes, false, true)
     }
 
     /// Parses what `stream.read()` returns until it is empty or `None`.
-    fn parse_stream(&self, stream: &HostRef) -> PyResult<()> {
-        let mut run = Run::new(self)?;
+    fn parse_stream(
+        &self,
+        stream: &HostRef,
+        encoding: Option<String>,
+    ) -> PyResult<()> {
+        let mut run = Run::new(self)?.encoded(encoding);
         loop {
             let chunk = call_method(stream, c"read", &[ExiPyVal::int(65536)])?;
             let Some(chunk) = HostRef::from_val(&chunk) else {
-                return run.feed_bytes(&[], true);
+                return run.feed_bytes(&[], false, true);
             };
             let Some(val) = as_bytes_val(&chunk) else {
                 let msg = c"stream.read() must return str or bytes";
                 return Err(PyError::type_error(msg));
             };
             let bytes = val.as_bytes().unwrap_or(&[]);
-            run.feed_bytes(bytes, bytes.is_empty())?;
+            run.feed_bytes(bytes, val.is_text(), bytes.is_empty())?;
             if bytes.is_empty() {
                 return Ok(());
             }

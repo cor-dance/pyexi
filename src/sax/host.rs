@@ -1,5 +1,6 @@
 //! Calls into Python: attributes, methods, dicts and exceptions.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::{CStr, c_void};
 use core::mem::ManuallyDrop;
@@ -268,4 +269,66 @@ pub fn as_bytes_val(obj: &HostRef) -> Option<ExiPyVal> {
     let as_bytes = host_ops()?.as_bytes?;
     let mut out = ExiPyVal::NONE;
     unsafe { as_bytes(obj.ptr, &mut out) }.then_some(out)
+}
+
+/// Turns text into another encoding, piece by piece. A character that
+/// the encoding lacks becomes a character reference.
+#[derive(Clone)]
+pub struct Encoder(HostRef);
+
+impl Encoder {
+    /// `None` for UTF-8, which text has already.
+    pub fn new(encoding: &str) -> PyResult<Option<Self>> {
+        if ["utf-8", "utf8"].iter().any(|n| n.eq_ignore_ascii_case(encoding)) {
+            return Ok(None);
+        }
+        codec(encoding, false).map(|codec| Some(Self(codec)))
+    }
+
+    /// The bytes for `text`, the last there is if `end`.
+    pub fn encode(&self, text: &str, end: bool) -> PyResult {
+        call_method(&self.0, c"encode", &[text.into(), end.into()])
+    }
+}
+
+/// Turns bytes into text, piece by piece.
+pub struct Decoder(HostRef);
+
+impl Decoder {
+    pub fn new(encoding: &str) -> PyResult<Self> {
+        codec(encoding, true).map(Self)
+    }
+
+    /// The text of `octets`, the last there are if `end`. `None` if
+    /// they are not in the encoding.
+    pub fn decode(
+        &self,
+        octets: &[u8],
+        end: bool,
+    ) -> PyResult<Option<String>> {
+        let args = [ExiPyVal::borrowed_bytes(octets), end.into()];
+        let text = match call_method(&self.0, c"decode", &args) {
+            Ok(text) => HostRef::from_val(&text),
+            Err(_) if take_unicode_error() => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let val = text.as_ref().and_then(as_bytes_val);
+        match val.as_ref().and_then(ExiPyVal::as_utf8) {
+            Some(text) => Ok(Some(text.into())),
+            // A lone surrogate is no character.
+            None if take_unicode_error() => Ok(None),
+            None => Err(PyError::type_error(c"the encoding is not of text")),
+        }
+    }
+}
+
+fn codec(encoding: &str, decode: bool) -> PyResult<HostRef> {
+    let codec = host!(codec(&encoding.into(), decode))?;
+    HostRef::from_val(&codec).ok_or(PyError::runtime(c"no codec"))
+}
+
+fn take_unicode_error() -> bool {
+    host_ops()
+        .and_then(|ops| ops.take_unicode_error)
+        .is_some_and(|take| unsafe { take() })
 }

@@ -35,12 +35,38 @@ namespace:
 ...                   modules={'urn:m': lib}).evaluate()
 [7]
 
+namespaces is a dict of the prefixes that the query uses without declaring
+them, and base_uri is what its relative URIs start from:
+
+>>> import exi.dom
+>>> q = exi.xquery.XQuery('p:a/string(), doc("b.xml")/b/string()',
+...                       namespaces={'p': 'urn:a'},
+...                       base_uri='http://example.com/a.xq')
+>>> q.evaluate(exi.dom.parseString('<a xmlns="urn:a">1</a>'),
+...            documents={'http://example.com/b.xml': '<b>2</b>'})
+['1', '2']
+
 schemas is a dict of XSD schema documents (str or bytes) keyed by URI or
-location for import schema and fn:xsd-validator. static_typing enables
-optional W3C static typing checks when True.
+location for import schema and fn:xsd-validator:
+
+>>> xsd = '''<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+...     targetNamespace="urn:n"><xs:element name="n" type="xs:integer"/>
+...     </xs:schema>'''
+>>> exi.xquery.XQuery('''import schema namespace s = "urn:n";
+...     data(validate { <s:n>42</s:n> })''', schemas={'urn:n': xsd}).evaluate()
+[42]
+
+static_typing enables the optional W3C static typing checks, which refuse what
+could fail, before it runs. There could be more than one b here:
+
+>>> try:
+...     exi.xquery.XQuery('//b + 1', static_typing=True)
+... except exi.xquery.XQueryError as e:
+...     print(e)
+err:XPTY0004: arithmetic operand may contain multiple items
 "#;
 
-static EVALUATE_DOC: &CStr = c"evaluate(context=None, variables=None, documents=None, max_items=1000000)
+static EVALUATE_DOC: &CStr = cr#"evaluate(context=None, variables=None, documents=None, max_items=1000000)
 
 Evaluate the query and return a list. The arguments are those of XPath.evaluate().
 
@@ -48,7 +74,19 @@ Evaluate the query and return a list. The arguments are those of XPath.evaluate(
 >>> doc = exi.dom.parseString('<a><b/></a>')
 >>> exi.xquery.XQuery('/a/b').evaluate(doc)[0].parentNode.tagName
 'a'
-";
+
+>>> q = exi.xquery.XQuery(
+...     'declare variable $n external; doc("urn:x")/r/string(), $n')
+>>> q.evaluate(variables={'n': 21}, documents={'urn:x': '<r>hi</r>'})
+['hi', 21]
+>>> try:
+...     exi.xquery.XQuery('1 to 100').evaluate(max_items=10)
+... except exi.xquery.XQueryError as e:
+...     print(e.code)
+LIMIT_EXCEEDED
+>>> len(exi.xquery.XQuery('1 to 100').evaluate(max_items=None))
+100
+"#;
 
 static SERIALIZE_DOC: &CStr = cr#"serialize(context=None, variables=None, documents=None, max_items=1000000)
 
@@ -63,6 +101,15 @@ declarations choose the form.
 ...     map { "a": 1 }
 ... ''').serialize()
 '{"a":1}'
+
+The arguments are those of evaluate():
+
+>>> import exi.dom
+>>> q = exi.xquery.XQuery('''declare variable $n external;
+...     <o>{string(/a), $n, string(doc("urn:x"))}</o>''')
+>>> q.serialize(exi.dom.parseString('<a>b</a>'), {'n': 21},
+...             {'urn:x': '<r>hi</r>'}, max_items=100)
+'<?xml version="1.0" encoding="UTF-8"?><o>b 21 hi</o>'
 "#;
 
 pub(super) struct State {

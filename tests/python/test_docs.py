@@ -1,10 +1,12 @@
 """Runs the examples in the docstrings and in README.md."""
 
+import ast
 import doctest
 import re
 from pathlib import Path
 
 import pytest
+import exi
 from exi import dom, json, sax, xpath, xquery, xslt
 
 
@@ -12,6 +14,7 @@ PARSER = doctest.DocTestParser()
 
 
 def docstrings():
+    yield "exi", exi.__doc__
     for module in (dom, json, sax, xpath, xquery, xslt):
         yield module.__name__, module.__doc__
         for name, value in vars(module).items():
@@ -45,6 +48,47 @@ def test_every_function_is_used_in_its_example():
         is_class = last[:1].isupper()
         if not is_class and not re.search(rf"\b{last}\b", code):
             unused.append(f"{name}.{last}")
+    assert unused == []
+
+
+# These are here for programs written for xml.sax and xml.dom, and do
+# nothing.
+IGNORED = {
+    "exi.dom.parse": {"parser", "bufsize"},
+    "exi.dom.parseString": {"parser"},
+    "exi.dom.getDOMImplementation": {"name", "features"},
+    "exi.sax.make_parser": {"parser_list"},
+    "exi.sax.prepare_input_source": {"base"},
+    "exi.sax.IncrementalParser": {"bufsize"},
+}
+
+
+def options(doc):
+    """The parameters with a default, and the place of each."""
+    match = re.match(r"\w+(\(.*\))\n", doc)
+    if not match:
+        return {}
+    args = ast.parse(f"lambda {match[1][1:-1]}: 0", mode="eval").body.args
+    first = len(args.args) - len(args.defaults)
+    return {arg.arg: i for i, arg in enumerate(args.args) if i >= first}
+
+
+def test_every_option_is_used_in_an_example():
+    unused = []
+    for name, doc in DOCS:
+        wanted = options(doc or "")
+        for example in PARSER.get_examples(doc or ""):
+            for call in ast.walk(ast.parse(example.source)):
+                if not isinstance(call, ast.Call):
+                    continue
+                called = getattr(call.func, "attr", None)
+                if called == name.rpartition(".")[2]:
+                    given = {keyword.arg for keyword in call.keywords}
+                    wanted = {option: i for option, i in wanted.items()
+                              if option not in given and i >= len(call.args)}
+        ignored = IGNORED.get(name, set())
+        unused += [f"{name}({option}=)" for option in wanted
+                   if option not in ignored]
     assert unused == []
 
 

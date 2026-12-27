@@ -72,29 +72,68 @@ an .exig file.
 >>> exi.sax.parse(io.BytesIO(b'<root><child/></root>'), exi.sax.XMLGenerator(buf))
 >>> buf.getvalue()
 '<?xml version="1.0" encoding="iso-8859-1"?>\n<root><child/></root>'
+
+Errors go to errorHandler, or are raised without one:
+
+>>> class Errors(exi.sax.ErrorHandler):
+...     def fatalError(self, exception):
+...         print('line', exception.getLineNumber())
+>>> exi.sax.parse(io.BytesIO(b'<a>'), exi.sax.ContentHandler(), Errors())
+line 1
+
+>>> xsd = '''<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+...     <xs:element name="n" type="xs:int"/></xs:schema>'''
+>>> packet = io.BytesIO()
+>>> exi.sax.parseString('<n>7</n>', exi.sax.EXIGenerator(packet, schema=xsd))
+>>> _ = packet.seek(0)
+>>> buf = io.StringIO()
+>>> exi.sax.parse(packet, exi.sax.XMLGenerator(buf, 'utf-8'), schema=xsd)
+>>> buf.getvalue()
+'<?xml version="1.0" encoding="utf-8"?>\n<n>7</n>'
 "#;
 
 static PARSE_STRING_DOC: &CStr =
     cr#"parseString(string, handler, errorHandler=None, schema=None)
 
-Parse an XML or EXI document from a string or bytes object. schema is as for
-parse().
+Parse an XML or EXI document from a string or bytes object. errorHandler and
+schema are as for parse().
 
 >>> import io, exi.sax
 >>> buf = io.StringIO()
 >>> exi.sax.parseString('<msg>ok</msg>', exi.sax.XMLGenerator(buf))
 >>> buf.getvalue()
 '<?xml version="1.0" encoding="iso-8859-1"?>\n<msg>ok</msg>'
+
+>>> class Errors(exi.sax.ErrorHandler):
+...     def fatalError(self, exception):
+...         print('line', exception.getLineNumber())
+>>> exi.sax.parseString('<a>', exi.sax.ContentHandler(), Errors())
+line 1
+
+>>> xsd = '''<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+...     <xs:element name="n" type="xs:int"/></xs:schema>'''
+>>> packet = io.BytesIO()
+>>> exi.sax.parseString('<n>7</n>', exi.sax.EXIGenerator(packet, schema=xsd))
+>>> buf = io.StringIO()
+>>> exi.sax.parseString(packet.getvalue(), exi.sax.XMLGenerator(buf, 'utf-8'),
+...                     schema=xsd)
+>>> buf.getvalue()
+'<?xml version="1.0" encoding="utf-8"?>\n<n>7</n>'
 "#;
 
-static ESCAPE_DOC: &CStr = c"escape(data, entities={})
+static ESCAPE_DOC: &CStr = cr#"escape(data, entities={})
 
 Escape '&', '<', and '>' in a string of data.
 
 >>> import exi.sax
 >>> exi.sax.escape('a < b & c > d')
 'a &lt; b &amp; c &gt; d'
-";
+
+entities is a dict of more to replace, and what with:
+
+>>> exi.sax.escape('a < \xa9', {'\xa9': '&copy;'})
+'a &lt; &copy;'
+"#;
 
 static UNESCAPE_DOC: &CStr = c"unescape(data, entities={})
 
@@ -103,6 +142,11 @@ Unescape '&amp;', '&lt;', and '&gt;' in a string of data.
 >>> import exi.sax
 >>> exi.sax.unescape('a &lt; b &amp; c &gt; d')
 'a < b & c > d'
+
+entities is a dict of more to replace, and what with:
+
+>>> exi.sax.unescape('1 &lt; 2&nbsp;m', {'&nbsp;': ' '})
+'1 < 2 m'
 ";
 
 static QUOTEATTR_DOC: &CStr = cr#"quoteattr(data, entities={})
@@ -112,6 +156,11 @@ Escape and quote an attribute value.
 >>> import exi.sax
 >>> exi.sax.quoteattr('say "hi"')
 '\'say "hi"\''
+
+entities is a dict of more to replace, and what with:
+
+>>> exi.sax.quoteattr('\xa9 2026', {'\xa9': '&copy;'})
+'"&copy; 2026"'
 "#;
 
 static PREPARE_IS_DOC: &CStr = c"prepare_input_source(source, base='')
@@ -122,6 +171,8 @@ Turn a filename, file-like object, or InputSource into an InputSource.
 >>> src = exi.sax.prepare_input_source('doc.xml')
 >>> src.getSystemId()
 'doc.xml'
+
+base is ignored.
 ";
 
 /// A reader that calls `handler`.
@@ -163,7 +214,7 @@ fn parse_string(
         let msg = c"parseString() expected str or bytes";
         return Err(PyError::type_error(msg));
     };
-    reader(handler, errors, schema)?.finish(bytes)
+    reader(handler, errors, schema)?.finish(bytes, string.is_text())
 }
 
 fn prepare_input_source((): (), [source, _base]: &[ExiPyVal; 2]) -> PyResult {
