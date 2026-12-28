@@ -79,9 +79,9 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "exege"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee80cc9b03e871104aa37f17d670ec25233863c828f167d81fd2e386be918e8b"
+checksum = "43c355c8ad44191a3c28e249191b195734887b23502d81f28b6dee6891d0c1d0"
 dependencies = [
  "exi",
  "unicode-normalization",
@@ -89,9 +89,9 @@ dependencies = [
 
 [[package]]
 name = "exi"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c6fa15a4c4d0f7d5d20346438ce8023e0fd8b73c1f0422379a560d6751010ef"
+checksum = "10507b725dc3c69aaa0302597c6bf0720ae76cbeee82c98fefb5c766c7b1e50a"
 dependencies = [
  "flate2",
  "hashbrown",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "pyexi"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "exege",
  "exi",
