@@ -39,9 +39,16 @@ use crate::sax::host::{
 };
 use crate::value::{ExiPyVal, PyError, PyResult};
 
-/// The stack for one query. `exege` stops a recursive function at 256
-/// calls, and needs more than a thread's 8 MB to get that far. Pages
-/// are only used as they are touched.
+/// How deep calls of functions and templates may nest. The 64 that
+/// `exege` allows by default are meant for a thread's own stack.
+pub const MAX_CALLS: usize = 256;
+
+/// How deep the parts of an expression may nest, as in the `exege`
+/// command. The whole expression counts as one level.
+pub const MAX_EXPR_NESTING: usize = 2_000;
+
+/// The stack for one query. `MAX_CALLS` and `MAX_EXPR_NESTING` need
+/// more than a thread's 8 MB. Pages are only used as they are touched.
 const STACK: usize =
     if cfg!(target_pointer_width = "64") { 256 << 20 } else { 64 << 20 };
 
@@ -127,6 +134,7 @@ pub fn static_context(
     static_typing: &ExiPyVal,
 ) -> PyResult<StaticContext> {
     let mut statics = StaticContext::new();
+    statics.set_max_nesting(MAX_EXPR_NESTING);
     let msg = c"namespaces must be a dict of prefixes and URIs";
     each_name(namespaces, msg, |prefix, uri| {
         let uri = uri.text(msg)?;

@@ -297,10 +297,44 @@ def test_endless_recursion_is_an_error():
 
 
 def test_deeply_nested_source():
-    n = 2_000
+    n = 1_999
     assert xpath.evaluate("(" * n + "1" + ")" * n) == [1]
     assert xquery.evaluate("(" * n + "1" + ")" * n) == [1]
     assert xpath.evaluate("+".join(["1"] * n)) == [n]
+    s = sheet(
+        f"""<xsl:template name="xsl:initial-template">
+           <a><xsl:value-of select="{"(" * n}1{")" * n}"/></a>
+           </xsl:template>"""
+    )
+    assert s.transform().document.toxml() == "<a>1</a>"
+
+
+def test_source_nested_too_deeply_is_an_error():
+    source = "(" * 100_000 + "1" + ")" * 100_000
+    with pytest.raises(xpath.XPathError, match="nested too deeply"):
+        xpath.evaluate(source)
+    with pytest.raises(xquery.XQueryError, match="nested too deeply"):
+        xquery.evaluate(source)
+
+
+def test_calls_nest_200_deep():
+    assert xquery.evaluate(
+        "declare function local:f($n) "
+        "{ if ($n = 0) then 0 else 1 + local:f($n - 1) }; local:f(200)"
+    ) == [200]
+    s = sheet(
+        """<xsl:template name="xsl:initial-template">
+             <a><xsl:call-template name="t"/></a>
+           </xsl:template>
+           <xsl:template name="t">
+             <xsl:param name="n" select="200"/>
+             <xsl:if test="$n > 0">x<xsl:call-template name="t">
+               <xsl:with-param name="n" select="$n - 1"/>
+             </xsl:call-template></xsl:if>
+           </xsl:template>"""
+    )
+    text = s.transform().document.toxml()
+    assert text.count("x") == 200
 
 
 # XQuery

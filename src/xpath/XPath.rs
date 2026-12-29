@@ -100,7 +100,7 @@ impl State {
     pub(super) fn evaluate(&self, args: &[ExiPyVal; 4]) -> PyResult {
         let evaluation = Evaluation::new(args)?;
         let out = evaluation.run(&self.statics, |ctx| {
-            // exege 0.6.0's CompiledXPath::evaluate bypasses
+            // exege 0.7.1's CompiledXPath::evaluate bypasses
             // Expr::evaluate's static typing check, so call through
             // expr() when enabled.
             let value = if self.statics.is_static_typing() {

@@ -23,7 +23,7 @@ use crate::sax::host::{
 };
 use crate::value::{ExiPyVal, ExiPyValTag, PyError, PyResult};
 
-use super::with_stack;
+use super::{MAX_CALLS, with_stack};
 
 /// How deep lists and dicts may nest. One that holds itself has no end.
 const MAX_NESTING: usize = 64;
@@ -323,6 +323,7 @@ impl Evaluation {
             let mut ctx = DynamicContext::new(docs.clone())
                 .with_static(statics.clone())
                 .with_text_resolver(self.inputs.texts())
+                .with_max_call_depth(MAX_CALLS)
                 .with_max_sequence_len(self.max_items);
             if let Some(item) = &self.item {
                 ctx = ctx.with_context_item(item.clone());

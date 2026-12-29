@@ -20,7 +20,9 @@ use crate::dom::inner::DomNodeHandle;
 use crate::ffi::{ExiPyMethodDef, ExiPyTypeDef};
 use crate::query::input::{Inputs, max_items};
 use crate::query::output::{Exporter, Out};
-use crate::query::{each_name, name, raise, with_stack};
+use crate::query::{
+    MAX_CALLS, MAX_EXPR_NESTING, each_name, name, raise, with_stack,
+};
 use crate::sax::host::{HostRef, dict};
 use crate::value::{ExiPyVal, PyError, PyResult};
 
@@ -223,7 +225,9 @@ fn new(
         resolver.docs.push((name, doc));
     }
     let tree = main.tree();
-    let mut options = CompileOptions::new().with_resolver(&resolver);
+    let mut options = CompileOptions::new()
+        .with_resolver(&resolver)
+        .with_max_nesting(MAX_EXPR_NESTING);
     let base_uri = base_uri.opt_text(c"base_uri must be str")?;
     if let Some(uri) = base_uri.or(tree.url()) {
         options = options.with_base_uri(uri);
@@ -324,6 +328,7 @@ fn transform(
     let limit = max_items(limit)?;
     let mut options = TransformOptions::new()
         .with_message_listener(messages.clone())
+        .with_max_depth(MAX_CALLS)
         .with_max_output_nodes(limit)
         .with_max_sequence_len(limit);
     let msg = c"params must be a dict of names and values";
