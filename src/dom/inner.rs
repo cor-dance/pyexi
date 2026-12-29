@@ -30,6 +30,8 @@ pub struct DomDocInner {
     fragments: Vec<NodeId>,
     /// The attributes that `setIdAttribute()` marked.
     pub ids: BTreeSet<NodeId>,
+    /// Whether it is XML 1.1, and not 1.0.
+    pub xml11: bool,
 }
 
 impl DomDocInner {
@@ -61,7 +63,7 @@ impl DomDocInner {
         let node = doc.document_node();
         let doc = ManuallyDrop::new(doc);
         let (fragments, ids) = (Vec::new(), BTreeSet::new());
-        let inner = Self { strings, doc, fragments, ids };
+        let inner = Self { strings, doc, fragments, ids, xml11: false };
         DomNodeHandle { doc: Rc::new(RefCell::new(inner)), node }
     }
 
@@ -136,6 +138,10 @@ impl DomNodeHandle {
 
     pub fn tree_mut(&self) -> RefMut<'_, ExiDocument<'static>> {
         RefMut::map(self.doc.borrow_mut(), |inner| &mut *inner.doc)
+    }
+
+    pub fn is_xml11(&self) -> bool {
+        self.doc.borrow().xml11
     }
 
     /// The Python object for the node, of the type its kind has.

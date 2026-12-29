@@ -97,6 +97,7 @@ OPERATORS = {
     "__contains__": r"\bin\b",
     "__getitem__": r"\w\[",
     "__str__": r"\bstr\(",
+    "__next__": r"\bfor\b.*\bin\b",
 }
 
 

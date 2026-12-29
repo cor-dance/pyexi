@@ -25,7 +25,7 @@ macro_rules! classes {
 }
 
 classes! {
-    Attr Comment DOMException DOMImplementation Document DocumentFragment DocumentType Element NamedNodeMap Node NodeList ProcessingInstruction Text
+    Attr Comment DOMException DOMImplementation Document DocumentFragment DocumentStream DocumentType Element NamedNodeMap Node NodeList ProcessingInstruction Text
 }
 mod children;
 pub mod inner;
@@ -122,6 +122,17 @@ fn declares_an_encoding(text: &[u8]) -> bool {
     has(b"encoding") && !has(b"utf-8")
 }
 
+/// True for XML that declares `version="1.1"`, in any encoding. It has
+/// been parsed, so the declaration is well-formed.
+fn declares_xml11(xml: &[u8]) -> bool {
+    // UTF-16 has a zero in every other byte here.
+    let ascii = |b: &u8| b.is_ascii() && *b != 0;
+    let head: Vec<u8> =
+        xml.iter().take(400).copied().filter(|b| ascii(b)).collect();
+    head.starts_with(b"<?xml")
+        && head.split(|b| matches!(b, b'"' | b'\'')).nth(1) == Some(b"1.1")
+}
+
 /// A document from text, whatever encoding it names.
 fn read_text(
     strings: &'static GlobalStrings,
@@ -184,8 +195,8 @@ pub(crate) fn document(
 ) -> exi::Result<DomNodeHandle> {
     let bytes = source.as_bytes().unwrap_or(&[]);
     let is_text = source.is_text();
-    DomDocInner::build(|strings| {
-        let is_exi = is_exi(bytes);
+    let is_exi = is_exi(bytes);
+    let document = DomDocInner::build(|strings| {
         if !is_exi && schema.is_none() {
             if is_text && declares_an_encoding(bytes) {
                 return read_text(strings, bytes);
@@ -199,7 +210,9 @@ pub(crate) fn document(
         }
         let exi = encode(&grammars, bytes, is_text, strict)?;
         read_exi(strings, &grammars, &exi)
-    })
+    })?;
+    document.doc.borrow_mut().xml11 = !is_exi && declares_xml11(bytes);
+    Ok(document)
 }
 
 const STRICT: &CStr = c"strict must be bool";
@@ -284,6 +297,7 @@ static TYPES: &[ExiPyTypePtr] = &[
     ExiPyTypePtr(&ProcessingInstruction::TYPE_DEF),
     ExiPyTypePtr(&DocumentType::TYPE_DEF),
     ExiPyTypePtr(&DocumentFragment::TYPE_DEF),
+    ExiPyTypePtr(&DocumentStream::TYPE_DEF),
     ExiPyTypePtr::NULL,
 ];
 

@@ -18,12 +18,13 @@ macro_rules! classes {
 classes! {
     AttributesImpl AttributesNSImpl ContentHandler DTDHandler EXIGenerator EntityResolver ErrorHandler IncrementalParser InputSource LexicalHandler Locator SAXException SAXNotRecognizedException SAXNotSupportedException SAXParseException SAXReaderNotAvailable XMLFilterBase XMLGenerator XMLReader
 }
-mod engine;
+pub mod engine;
 mod escape;
 pub mod generator;
 pub mod host;
 mod scope;
 mod tag;
+pub mod version;
 
 use InputSource::InputSourceState;
 use XMLReader::{Setting, XMLReaderState};
@@ -51,17 +52,20 @@ The same functions read EXI, and an EXIGenerator writes it:
 '<?xml version="1.0" encoding="utf-8"?>\n<a x="1">hi</a>'
 "#;
 
-static MAKE_PARSER_DOC: &CStr = c"make_parser(parser_list=())
+static MAKE_PARSER_DOC: &CStr =
+    c"make_parser(parser_list=(), version=None, known=(), skip_missing=False)
 
-Create and return a new SAX XMLReader parser.
+Create and return a new SAX XMLReader parser. parser_list is ignored, and the
+rest are the arguments of XMLReader.
 
 >>> import exi.sax
 >>> p = exi.sax.make_parser()
 >>> isinstance(p, exi.sax.XMLReader)
 True
+>>> p = exi.sax.make_parser(version='exi2', known=[], skip_missing=True)
 ";
 
-static PARSE_DOC: &CStr = cr#"parse(source, handler, errorHandler=None, schema=None)
+static PARSE_DOC: &CStr = cr#"parse(source, handler, errorHandler=None, schema=None, version=None)
 
 Parse an XML or EXI document from a filename, InputSource, or file-like
 object. schema is what EXI input was written with: XSD text, or the bytes of
@@ -90,13 +94,26 @@ line 1
 >>> exi.sax.parse(packet, exi.sax.XMLGenerator(buf, 'utf-8'), schema=xsd)
 >>> buf.getvalue()
 '<?xml version="1.0" encoding="utf-8"?>\n<n>7</n>'
+
+version is that of XMLReader. 'exi2' reads EXI 2, a draft. A stream of it can have
+many documents and the schemas for them. schema is one more, which the stream
+may name by its SHA-256:
+
+>>> packet = io.BytesIO()
+>>> exi.sax.parseString('<n>7</n>',
+...                     exi.sax.EXIGenerator(packet, schema=xsd, version='exi2'))
+>>> _ = packet.seek(0)
+>>> buf = io.StringIO()
+>>> exi.sax.parse(packet, exi.sax.XMLGenerator(buf, 'utf-8'), version='exi2')
+>>> buf.getvalue()
+'<?xml version="1.0" encoding="utf-8"?>\n<n>7</n>'
 "#;
 
 static PARSE_STRING_DOC: &CStr =
-    cr#"parseString(string, handler, errorHandler=None, schema=None)
+    cr#"parseString(string, handler, errorHandler=None, schema=None, version=None)
 
-Parse an XML or EXI document from a string or bytes object. errorHandler and
-schema are as for parse().
+Parse an XML or EXI document from a string or bytes object. errorHandler,
+schema and version are as for parse().
 
 >>> import io, exi.sax
 >>> buf = io.StringIO()
@@ -119,6 +136,14 @@ line 1
 ...                     schema=xsd)
 >>> buf.getvalue()
 '<?xml version="1.0" encoding="utf-8"?>\n<n>7</n>'
+
+>>> packet = io.BytesIO()
+>>> exi.sax.parseString('<a/>', exi.sax.EXIGenerator(packet, version='exi2'))
+>>> buf = io.StringIO()
+>>> exi.sax.parseString(packet.getvalue(), exi.sax.XMLGenerator(buf, 'utf-8'),
+...                     version='exi2')
+>>> buf.getvalue()
+'<?xml version="1.0" encoding="utf-8"?>\n<a/>'
 "#;
 
 static ESCAPE_DOC: &CStr = cr#"escape(data, entities={})
@@ -175,35 +200,45 @@ Turn a filename, file-like object, or InputSource into an InputSource.
 base is ignored.
 ";
 
+fn make_parser(
+    (): (),
+    [_list, version, known, skip_missing]: &[ExiPyVal; 4],
+) -> PyResult {
+    let state = XMLReaderState::from_args([version, known, skip_missing])?;
+    Ok(state.into_object())
+}
+
 /// A reader that calls `handler`.
 fn reader(
     handler: &ExiPyVal,
     errors: &ExiPyVal,
     schema: &ExiPyVal,
+    version: &ExiPyVal,
 ) -> PyResult<XMLReaderState> {
+    let unset = &ExiPyVal::UNSET;
     Ok(XMLReaderState {
         content_handler: Setting::new(HostRef::from_val(handler)),
         error_handler: Setting::new(HostRef::from_val(errors)),
         schema: Setting::new(schema_arg(schema)?.map(Vec::from)),
-        ..Default::default()
+        ..XMLReaderState::from_args([version, unset, unset])?
     })
 }
 
 fn parse(
     (): (),
-    [source, handler, errors, schema]: &[ExiPyVal; 4],
+    [source, handler, errors, schema, version]: &[ExiPyVal; 5],
 ) -> PyResult<()> {
     if source.set().is_none() || handler.set().is_none() {
         return Err(PyError::type_error(
             c"parse(source, handler) missing required arguments",
         ));
     }
-    reader(handler, errors, schema)?.parse_source(source)
+    reader(handler, errors, schema, version)?.parse_source(source)
 }
 
 fn parse_string(
     (): (),
-    [string, handler, errors, schema]: &[ExiPyVal; 4],
+    [string, handler, errors, schema, version]: &[ExiPyVal; 5],
 ) -> PyResult<()> {
     if string.set().is_none() || handler.set().is_none() {
         return Err(PyError::type_error(
@@ -214,7 +249,7 @@ fn parse_string(
         let msg = c"parseString() expected str or bytes";
         return Err(PyError::type_error(msg));
     };
-    reader(handler, errors, schema)?.finish(bytes, string.is_text())
+    reader(handler, errors, schema, version)?.finish(bytes, string.is_text())
 }
 
 fn prepare_input_source((): (), [source, _base]: &[ExiPyVal; 2]) -> PyResult {
@@ -236,11 +271,11 @@ fn prepare_input_source((): (), [source, _base]: &[ExiPyVal; 2]) -> PyResult {
 }
 
 static METHODS: &[ExiPyMethodDef] = methods! {
-    "make_parser"["parser_list"] => |(), _| {
-        XMLReaderState::default().into_object()
-    }, MAKE_PARSER_DOC;
-    "parse"["source", "handler", "errorHandler", "schema"] => parse, PARSE_DOC;
-    "parseString"["string", "handler", "errorHandler", "schema"] => parse_string,
+    "make_parser"["parser_list", "version", "known", "skip_missing"] => make_parser,
+        MAKE_PARSER_DOC;
+    "parse"["source", "handler", "errorHandler", "schema", "version"] => parse,
+        PARSE_DOC;
+    "parseString"["string", "handler", "errorHandler", "schema", "version"] => parse_string,
         PARSE_STRING_DOC;
     "escape"["data", "entities"] => escape::escape, ESCAPE_DOC;
     "unescape"["data", "entities"] => escape::unescape, UNESCAPE_DOC;

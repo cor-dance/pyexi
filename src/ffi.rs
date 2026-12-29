@@ -128,6 +128,8 @@ pub struct ExiPyTypeDef {
     /// `==`. A type that has it needs `hash_fn` too.
     pub eq_fn: Option<ExiPyContainsFn>,
     pub hash_fn: Option<ExiPyLenFn>,
+    /// Makes the type an iterator. `None` ends it.
+    pub next_fn: Option<ExiPyStrFn>,
     pub methods: *const ExiPyMethodDef,
     pub props: *const ExiPyPropDef,
     pub base_type: *const ExiPyTypeDef,
@@ -161,6 +163,7 @@ impl ExiPyTypeDef {
             setitem_fn: None,
             eq_fn: None,
             hash_fn: None,
+            next_fn: None,
             methods: ptr::null(),
             props: ptr::null(),
             base_type: ptr::null(),

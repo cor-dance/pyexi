@@ -7,16 +7,14 @@ use crate::value::{ExiPyVal, PyError, PyResult};
 
 static DOC: &CStr = c"Exi2Error(msg)
 
-Raised when an EXI 2 stream cannot be read or written.
+Raised by what is in exi.exi2 when it cannot write or compile something.
 
 >>> import exi.exi2
->>> reader = exi.exi2.StreamReader()
->>> reader.feed(b'<a/>')
 >>> try:
-...     reader.read()
+...     exi.exi2.compile_schema('<not-a-schema/>')
 ... except exi.exi2.Exi2Error as e:
-...     print('not EXI 2')
-not EXI 2
+...     print('not a schema')
+not a schema
 >>> str(exi.exi2.Exi2Error('bad stream'))
 'bad stream'
 ";

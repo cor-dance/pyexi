@@ -1,6 +1,6 @@
-//! `exi.exi2`: a preview of EXI 2, whose format is still a draft. It
-//! stays apart from the modules for EXI 1.0, which never read or write
-//! it.
+//! `exi.exi2`: a preview of EXI 2, whose format is still a draft: whole
+//! streams, with their grammars and documents. `exi.sax` reads and
+//! writes EXI 2 too, with `version='exi2'`.
 
 use alloc::vec::Vec;
 use core::ffi::CStr;
@@ -22,11 +22,11 @@ macro_rules! classes {
 }
 
 classes! {
-    Exi2Error IncrementalParser StreamReader StreamWriter
+    Exi2Error StreamWriter
 }
 
 static EXI2_DOC: &CStr =
-    cr#"A preview of EXI 2: streams of grammars and documents.
+    cr#"A preview of EXI 2: full control of a stream of grammars and documents.
 
 The format is a draft. It will change, and a later version of this module may
 not read what this one writes. Use it to try EXI 2, not to store data.
@@ -45,10 +45,14 @@ it by its SHA-256, and documents then use it by number. Number 0 is no schema.
 
 The reader needs no schema, because the stream has it:
 
->>> reader = exi.exi2.StreamReader()
->>> reader.feed(out.getvalue())
->>> [document.toxml() for document in iter(reader.read, None)]
+>>> _ = out.seek(0)
+>>> reader = exi.dom.DocumentStream(out, version='exi2')
+>>> [document.toxml() for document in reader]
 ['<n>7</n>', '<n>8</n>']
+
+exi.dom.DocumentStream writes streams too, and exi.sax reads and writes them. A
+StreamWriter is for what they decide themselves: how a grammar is sent, and the
+options of each document.
 "#;
 
 static COMPILE_SCHEMA_DOC: &CStr = cr#"compile_schema(schema)
@@ -67,38 +71,51 @@ True
 "#;
 
 /// The `.exig` file for a schema, compiled if it is XSD.
-fn grammar_file(schema: &ExiPyVal) -> PyResult<GrammarFile> {
-    let msg = c"schema must be str (XSD) or bytes (XSD or .exig)";
-    let schema = schema_arg(schema)?.ok_or(PyError::type_error(msg))?;
-    let file = match schema.trim_ascii_start().starts_with(b"<") {
-        true => GrammarSet::from_xsd(schema)
-            .and_then(|set| GrammarFile::new(&set.to_exig()?)),
+pub(crate) fn load_grammar_file(schema: &[u8]) -> exi::Result<GrammarFile> {
+    match schema.trim_ascii_start().starts_with(b"<") {
+        true => GrammarFile::new(&GrammarSet::from_xsd(schema)?.to_exig()?),
         false => GrammarFile::new(schema),
-    };
-    file.map_err(Exi2Error::error)
+    }
 }
 
-/// Reads the `known` and `skip_missing` arguments of the readers.
-fn stream_config(
-    [known, skip_missing]: &[ExiPyVal; 2],
-) -> PyResult<StreamConfig> {
-    let skip_missing = skip_missing.flag(c"skip_missing must be bool")?;
-    let mut config = StreamConfig::new().skip_missing(skip_missing);
-    let Some(known) = known.given() else { return Ok(config) };
+/// Reads a schema argument that must be there.
+fn grammar_file(
+    schema: &ExiPyVal,
+    error: fn(exi::Error) -> PyError,
+) -> PyResult<GrammarFile> {
+    let msg = c"schema must be str (XSD) or bytes (XSD or .exig)";
+    let schema = schema_arg(schema)?.ok_or(PyError::type_error(msg))?;
+    load_grammar_file(schema).map_err(error)
+}
+
+/// Reads the `known` argument of the readers. `error` makes the
+/// exception for a schema that is not one.
+pub(crate) fn known_files(
+    known: &ExiPyVal,
+    error: fn(exi::Error) -> PyError,
+) -> PyResult<Vec<GrammarFile>> {
+    let Some(known) = known.given() else { return Ok(Vec::new()) };
     let list = match known.tag {
         ExiPyValTag::PyObj => HostRef::from_val(known),
         _ => None,
     };
     let msg = c"known must be a list or tuple of schemas";
     let list = list.ok_or(PyError::type_error(msg))?;
-    for file in map_list(&list, grammar_file)? {
-        config = config.known(file);
-    }
-    Ok(config)
+    map_list(&list, |v| grammar_file(v, error))
+}
+
+/// `files` are the schemas that a stream may name by their SHA-256.
+pub(crate) fn stream_config(
+    files: Vec<GrammarFile>,
+    skip_missing: &ExiPyVal,
+) -> PyResult<StreamConfig> {
+    let skip_missing = skip_missing.flag(c"skip_missing must be bool")?;
+    let config = StreamConfig::new().skip_missing(skip_missing);
+    Ok(files.into_iter().fold(config, StreamConfig::known))
 }
 
 fn compile_schema((): (), [schema]: &[ExiPyVal; 1]) -> PyResult {
-    let file = grammar_file(schema)?;
+    let file = grammar_file(schema, Exi2Error::error)?;
     Ok(ExiPyVal::bytes(Vec::from(file.octets())))
 }
 
@@ -109,8 +126,6 @@ static METHODS: &[ExiPyMethodDef] = methods! {
 static TYPES: &[ExiPyTypePtr] = &[
     ExiPyTypePtr(&Exi2Error::TYPE_DEF),
     ExiPyTypePtr(&StreamWriter::TYPE_DEF),
-    ExiPyTypePtr(&StreamReader::TYPE_DEF),
-    ExiPyTypePtr(&IncrementalParser::TYPE_DEF),
     ExiPyTypePtr::NULL,
 ];
 

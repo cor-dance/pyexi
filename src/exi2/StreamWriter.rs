@@ -51,7 +51,7 @@ that has it already:
 2
 "#;
 
-static WRITE_DOC: &CStr = cr#"write(document, grammar=0, strict=False, coding='bit-packed', preserve=(), xml11=False, streamed=False, embed=None)
+static WRITE_DOC: &CStr = cr#"write(document, grammar=0, strict=False, coding='bit-packed', preserve=(), xml11=None, streamed=False, embed=None)
 
 Write an exi.dom.Document. grammar is a number that grammar() returned, or 0
 for no schema. strict, coding and preserve are those of Document.toexi().
@@ -66,9 +66,9 @@ for no schema. strict, coding and preserve are those of Document.toexi().
 >>> writer.write(document, grammar=number, strict=True)
 >>> document = exi.dom.parseString('<a><!--note--></a>')
 >>> writer.write(document, coding='compression', preserve=['comments'])
->>> reader = exi.exi2.StreamReader()
->>> reader.feed(out.getvalue())
->>> [document.toxml() for document in iter(reader.read, None)]
+>>> _ = out.seek(0)
+>>> reader = exi.dom.DocumentStream(out, version='exi2')
+>>> [document.toxml() for document in reader]
 ['<n>7</n>', '<a><!--note--></a>']
 
 A document that cannot be written is an Exi2Error, and the stream goes on
@@ -81,7 +81,8 @@ without it:
 ...     print('not an integer')
 not an integer
 
-xml11 says that the document is XML 1.1. streamed leaves out its length. That
+xml11 says that the document is XML 1.1, or not. None goes by its xmlVersion.
+streamed leaves out its length. That
 takes less space, but a reader without the grammar cannot skip it, and an error
 in it ends the stream:
 
@@ -95,8 +96,8 @@ any element. Its keys are (uri, localname):
 >>> number = writer.grammar(xsd)
 >>> document = exi.dom.parseString('<a><n>7</n></a>')
 >>> writer.write(document, embed={(None, 'n'): number})
->>> reader = exi.exi2.StreamReader()
->>> reader.feed(out.getvalue())
+>>> _ = out.seek(0)
+>>> reader = exi.dom.DocumentStream(out, version='exi2')
 >>> reader.read().toxml()
 '<a><n>7</n></a>'
 "#;
@@ -106,14 +107,14 @@ static GENERATOR_DOC: &CStr = c"generator(**options)
 Start a document and return the exi.sax.EXIGenerator that writes it. Its
 endDocument() ends the document. The options are those of write().
 
->>> import io, exi.exi2, exi.sax
+>>> import io, exi.dom, exi.exi2, exi.sax
 >>> out = io.BytesIO()
 >>> writer = exi.exi2.StreamWriter(out)
 >>> exi.sax.parseString('<a>one</a>', writer.generator(streamed=True))
 >>> exi.sax.parseString('<a>two</a>', writer.generator())
->>> reader = exi.exi2.StreamReader()
->>> reader.feed(out.getvalue())
->>> [document.toxml() for document in iter(reader.read, None)]
+>>> _ = out.seek(0)
+>>> reader = exi.dom.DocumentStream(out, version='exi2')
+>>> [document.toxml() for document in reader]
 ['<a>one</a>', '<a>two</a>']
 ";
 
@@ -187,8 +188,12 @@ impl State {
         })
     }
 
-    fn start(&self, options: &[ExiPyVal; 7]) -> PyResult<()> {
-        let config = document_config(options)?;
+    fn start(
+        &self,
+        options: &[ExiPyVal; 7],
+        is_xml11: bool,
+    ) -> PyResult<()> {
+        let config = document_config(is_xml11, options)?;
         let started = self.writer()?.start_document(config);
         self.check(started)?;
         self.document.set(self.document.get() + 1);
@@ -246,7 +251,9 @@ fn embed_arg(embed: &ExiPyVal) -> PyResult<Vec<(OwnedName, u32)>> {
 }
 
 /// Reads the options of `write()` and `generator()`.
+/// `is_xml11` is for a caller that does not say.
 fn document_config(
+    is_xml11: bool,
     [grammar, strict, coding, preserve, xml11, streamed, embed]: &[ExiPyVal;
          7],
 ) -> PyResult<DocumentConfig> {
@@ -258,7 +265,10 @@ fn document_config(
     };
     let mut config = DocumentConfig::new(options)
         .grammar(grammar)
-        .xml_1_1(xml11.flag(c"xml11 must be bool")?);
+        .xml_1_1(match xml11.given() {
+            Some(xml11) => xml11.flag(c"xml11 must be bool")?,
+            None => is_xml11,
+        });
     if streamed.flag(c"streamed must be bool")? {
         config = config.streamed();
     }
@@ -278,7 +288,7 @@ fn grammar(
         ));
     };
     let by_digest = by_digest.flag(c"by_digest must be bool")?;
-    let file = grammar_file(schema)?;
+    let file = grammar_file(schema, Exi2Error::error)?;
     let mut writer = st.writer()?;
     let number = match by_digest {
         true => writer.grammar_by_digest(&file),
@@ -294,7 +304,7 @@ fn write(
 ) -> PyResult<()> {
     let msg = c"write() expected an exi.dom.Document";
     let document = DomNodeHandle::arg(document, &Document::TYPE_DEF, msg)?;
-    st.start(options)?;
+    st.start(options, document.is_xml11())?;
     let tree = document.tree();
     let mut writer = st.writer()?;
     let written = tree.write(&mut *writer);
@@ -308,7 +318,7 @@ fn write(
 }
 
 fn generator(st: &State, options: &[ExiPyVal; 7]) -> PyResult {
-    st.start(options)?;
+    st.start(options, false)?;
     let sink = DocumentSink {
         writer: st.writer.clone(),
         current: st.document.clone(),

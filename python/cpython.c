@@ -530,6 +530,20 @@ static PyObject *generic_str(exi_py_Object *self) {
     return result_to_py(self->def->str_fn(self->handle));
 }
 
+/* Ends the iteration at None. */
+static PyObject *generic_next(exi_py_Object *self) {
+    if (self->def == NULL || self->def->next_fn == NULL) {
+        PyErr_SetString(PyExc_TypeError, "object is not an iterator");
+        return NULL;
+    }
+    PyObject *item = result_to_py(self->def->next_fn(self->handle));
+    if (item == Py_None) {
+        Py_DECREF(item);
+        return NULL;
+    }
+    return item;
+}
+
 static Py_ssize_t generic_len(exi_py_Object *self) {
     if (self->def == NULL || self->def->len_fn == NULL) {
         PyErr_SetString(PyExc_TypeError, "object has no len()");
@@ -819,6 +833,10 @@ static PyTypeObject *build_type(const ExiPyTypeDef *def) {
     if (def->len_fn != NULL) {
         slots[n++] = (PyType_Slot){Py_sq_length, (void *)generic_len};
         slots[n++] = (PyType_Slot){Py_mp_length, (void *)generic_len};
+    }
+    if (def->next_fn != NULL) {
+        slots[n++] = (PyType_Slot){Py_tp_iter, (void *)PyObject_SelfIter};
+        slots[n++] = (PyType_Slot){Py_tp_iternext, (void *)generic_next};
     }
     if (def->contains_fn != NULL) {
         slots[n++] = (PyType_Slot){Py_sq_contains, (void *)generic_contains};

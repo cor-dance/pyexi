@@ -1,10 +1,12 @@
 use alloc::boxed::Box;
 use core::ffi::CStr;
 
-use exi::{Writer, WriterConfig};
+use exi::exi2::{DocumentConfig, StreamWriter};
+use exi::{ErrorKind, Event, EventSink, Options, Writer, WriterConfig};
 
 use crate::call::{free, ignore};
 use crate::codec::{OwnGrammars, options_args, schema_arg};
+use crate::exi2::load_grammar_file;
 use crate::ffi::{ExiPyMethodDef, ExiPyTypeDef};
 use crate::value::{ExiPyVal, PyError, PyResult};
 
@@ -12,8 +14,9 @@ use super::ContentHandler;
 use super::SAXException;
 use super::generator::{Generator, PyOutSink, Shared};
 use super::host::HostRef;
+use super::version::Version;
 
-static DOC: &CStr = cr#"EXIGenerator(out, schema=None, strict=False, coding='bit-packed', preserve=())
+static DOC: &CStr = cr#"EXIGenerator(out, schema=None, strict=False, coding='bit-packed', preserve=(), version='exi1')
 
 SAX ContentHandler (and LexicalHandler) that writes EXI to a binary file.
 
@@ -48,12 +51,26 @@ processingInstruction() write nothing:
 >>> exi.dom.parseString(out.getvalue()).toxml()
 '<a><?go now?></a>'
 
+version='exi2' writes EXI 2, whose format is still a draft. It will be the default
+one day. One generator then writes any number of documents to the stream, one
+after another, and schema goes into the stream ahead of them:
+
+>>> out = io.BytesIO()
+>>> g = exi.sax.EXIGenerator(out, schema=xsd, version='exi2')
+>>> for text in '<n>7</n>', '<n>8</n>':
+...     exi.sax.parseString(text, g)
+>>> exi.sax.parseString(out.getvalue(), exi.sax.ContentHandler(), version='exi2')
+
+endDocument() writes the whole document, because its length comes first. After
+an error the generator cannot be used, and the document is left out.
+exi.exi2.StreamWriter.generator() has more options.
+
 A prefix in a name must be declared, by startPrefixMapping() or an xmlns
 attribute. Any other is a SAXException, because EXI writes the URI.
 "#;
 
 fn new(
-    [out, schema, strict, coding, preserve]: &[ExiPyVal; 5],
+    [out, schema, strict, coding, preserve, version]: &[ExiPyVal; 6],
 ) -> PyResult {
     let msg = c"EXIGenerator() expected a writable binary file";
     let out = out.given().and_then(HostRef::from_val);
@@ -63,6 +80,13 @@ fn new(
     }
     let error = |e: exi::Error| SAXException::error(&e);
     let options = options_args([strict, coding, preserve])?;
+    if Version::exi_arg(version)? == Version::Exi2 {
+        let stream = Stream::new(out.clone(), schema_arg(schema)?, options);
+        let stream = stream
+            .map_err(|e| out.take_raised().unwrap_or_else(|| error(e)))?;
+        let generator = Generator::new(stream, out, None);
+        return Ok(ExiPyVal::object(Shared::new(generator), &TYPE_DEF));
+    }
     let grammars = OwnGrammars::new(schema_arg(schema)?).map_err(error)?;
     // SAFETY: `Generator` drops the writer before `grammars`.
     let config = WriterConfig::new(options, unsafe { grammars.get() });
@@ -70,6 +94,53 @@ fn new(
     let keep = Some(Box::new(grammars) as _);
     let generator = Generator::new(writer, out, keep);
     Ok(ExiPyVal::object(Shared::new(generator), &TYPE_DEF))
+}
+
+/// Writes documents one after another to an EXI 2 stream. The first
+/// event of each starts it.
+struct Stream {
+    writer: StreamWriter<PyOutSink>,
+    config: DocumentConfig,
+    is_open: bool,
+    failed: bool,
+}
+
+impl Stream {
+    fn new(
+        out: PyOutSink,
+        schema: Option<&[u8]>,
+        options: Options,
+    ) -> exi::Result<Self> {
+        let file = schema.map(load_grammar_file).transpose()?;
+        let mut writer = StreamWriter::new(out)?;
+        let mut config = DocumentConfig::new(options);
+        if let Some(file) = file {
+            config = config.grammar(writer.grammar(&file)?);
+        }
+        Ok(Self { writer, config, is_open: false, failed: false })
+    }
+
+    fn write(&mut self, event: &Event<'_>) -> exi::Result<()> {
+        if !self.is_open {
+            self.writer.start_document(self.config.clone())?;
+            self.is_open = true;
+        }
+        self.writer.event(event)?;
+        self.is_open = !matches!(event, Event::EndDocument);
+        Ok(())
+    }
+}
+
+impl EventSink for Stream {
+    fn event(&mut self, event: &Event<'_>) -> exi::Result<()> {
+        if self.failed {
+            let msg = "the generator stopped at an error";
+            return Err(exi::Error::new(ErrorKind::State, msg));
+        }
+        let written = self.write(event);
+        self.failed = written.is_err();
+        written
+    }
 }
 
 static START_DOCUMENT_DOC: &CStr = c"startDocument()
@@ -285,9 +356,9 @@ static METHODS: &[ExiPyMethodDef] = methods! {
 /// Type descriptor for `exi.sax.EXIGenerator`.
 pub static TYPE_DEF: ExiPyTypeDef = ExiPyTypeDef {
     new_fn: constructor!(
-        "EXIGenerator"["out", "schema", "strict", "coding", "preserve"] => new
+        "EXIGenerator"["out", "schema", "strict", "coding", "preserve", "version"] => new
     ),
-    new_kw_names: keywords!("out", "schema", "strict", "coding", "preserve"),
+    new_kw_names: keywords!("out", "schema", "strict", "coding", "preserve", "version"),
     free_fn: Some(free::<Shared>),
     methods: METHODS.as_ptr(),
     base_type: &ContentHandler::TYPE_DEF,

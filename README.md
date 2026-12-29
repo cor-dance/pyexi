@@ -9,7 +9,7 @@ and XSLT 4.0. The package is `pyexi`; the module is `exi`.
 | `exi.sax` | Events from XML or EXI. `XMLGenerator` and `EXIGenerator` write them |
 | `exi.dom` | A document tree, read from and written to XML or EXI |
 | `exi.json` | W3C EXI for JSON (EXI4JSON) encoding and decoding |
-| `exi.exi2` | A preview of EXI 2 streams. The format is a draft and will change |
+| `exi.exi2` | Full control of EXI 2 streams. The format is a draft and will change |
 | `exi.xpath` | XPath expressions on `exi.dom` nodes |
 | `exi.xquery` | XQuery on the same nodes |
 | `exi.xslt` | Stylesheets that make new documents or text |

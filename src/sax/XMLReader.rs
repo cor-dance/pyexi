@@ -7,14 +7,17 @@ use exi::exi2::StreamConfig;
 
 use crate::call::{free, ignore};
 use crate::codec::schema_arg;
+use crate::exi2::{known_files, stream_config};
 use crate::ffi::{ExiPyMethodDef, ExiPyTypeDef};
 use crate::value::{
     ExiPyErr, ExiPyVal, ExiPyValTag, PyError, PyResult,
 };
 
 use super::InputSource::{self, InputSourceState};
+use super::SAXException;
 use super::engine::{ParserEngine, Run};
 use super::host::{HostRef, as_bytes_val, call_method};
+use super::version::Version;
 
 pub const FEATURE_NAMESPACES: &str = "http://xml.org/sax/features/namespaces";
 pub const FEATURE_NAMESPACE_PREFIXES: &str =
@@ -35,7 +38,7 @@ pub const PROPERTY_ENCODING: &str =
 /// The XSD text or `.exig` bytes that EXI input was written with.
 pub const PROPERTY_SCHEMA: &str = "urn:libexi:sax:schema";
 
-static DOC: &CStr = c"XMLReader()
+static DOC: &CStr = c"XMLReader(version=None, known=(), skip_missing=False)
 
 Interface for reading an XML or EXI document using SAX callbacks. The first
 bytes of the input tell which it is.
@@ -52,6 +55,37 @@ bytes of the input tell which it is.
 >>> reader.parse(io.BytesIO(b'<a><b/><c/></a>'))
 >>> h.count
 3
+
+version is the only format to read: 'xml1.0', 'xml1.1', 'exi1' or 'exi2'. Any
+other input is an error. Without it, the input may be all of these but 'exi2',
+which is still a draft.
+
+>>> reader = exi.sax.XMLReader(version='exi1')
+>>> try:
+...     reader.parse(io.BytesIO(b'<a/>'))
+... except exi.sax.SAXParseException:
+...     print('not EXI')
+not EXI
+
+An EXI 2 stream can have many documents, each with a startDocument() and
+endDocument():
+
+>>> packets = io.BytesIO()
+>>> generator = exi.sax.EXIGenerator(packets, version='exi2')
+>>> for text in '<a/>', '<a><b/></a>':
+...     exi.sax.parseString(text, generator)
+>>> reader = exi.sax.XMLReader(version='exi2')
+>>> reader.setContentHandler(h)
+>>> _ = packets.seek(0)
+>>> reader.parse(packets)
+>>> h.count
+6
+
+known has the schemas that an EXI 2 stream may name by their SHA-256, each XSD
+text or the bytes of an .exig file. skip_missing leaves out the documents whose
+schema is not known, which are an error without it:
+
+>>> reader = exi.sax.XMLReader(version='exi2', known=[], skip_missing=True)
 ";
 
 static PARSE_DOC: &CStr = cr#"parse(source)
@@ -194,7 +228,8 @@ True
 static SET_PROPERTY_DOC: &CStr = cr#"setProperty(name, value)
 
 Set the value of property 'name'. property_schema is the schema that EXI
-input was written with: XSD text, or the bytes of an .exig file.
+input was written with: XSD text, or the bytes of an .exig file. An EXI 2 stream
+may name it by its SHA-256.
 
 >>> import exi.sax
 >>> r = exi.sax.XMLReader()
@@ -228,8 +263,10 @@ pub struct XMLReaderState {
     pub schema: Setting<Option<Vec<u8>>>,
     pub system_id: Setting<Option<String>>,
     pub public_id: Setting<Option<String>>,
-    /// Set for `exi.exi2.IncrementalParser`, which reads EXI 2 alone.
-    pub exi2: Option<StreamConfig>,
+    /// The only format to read, or `None` to detect it.
+    pub(super) version: Option<Version>,
+    /// For EXI 2.
+    pub(super) stream: StreamConfig,
     /// The document so far, between two calls of `feed()`.
     pub(super) engine: Cell<Option<ParserEngine>>,
     pub(super) running: Cell<bool>,
@@ -257,6 +294,16 @@ impl<T: Clone> Setting<T> {
 type State = XMLReaderState;
 
 impl XMLReaderState {
+    /// Reads the arguments that all kinds of reader take.
+    pub(super) fn from_args(
+        [version, known, skip_missing]: [&ExiPyVal; 3],
+    ) -> PyResult<Self> {
+        let version = Version::reader_arg([version, known, skip_missing])?;
+        let files = known_files(known, |e| SAXException::error(&e))?;
+        let stream = stream_config(files, skip_missing)?;
+        Ok(Self { version, stream, ..Self::default() })
+    }
+
     pub fn into_object(self) -> ExiPyVal {
         ExiPyVal::object(self, &TYPE_DEF)
     }
@@ -421,6 +468,11 @@ fn set_property(
     Ok(())
 }
 
+fn new([version, known, skip_missing]: &[ExiPyVal; 3]) -> PyResult {
+    let state = State::from_args([version, known, skip_missing])?;
+    Ok(state.into_object())
+}
+
 static METHODS: &[ExiPyMethodDef] = methods! {
     "parse"(1) => |st: &State, [source]| st.parse_source(source), PARSE_DOC;
     "getContentHandler"(0) => |st: &State, _| {
@@ -454,7 +506,10 @@ static METHODS: &[ExiPyMethodDef] = methods! {
 
 /// Type descriptor for `exi.sax.XMLReader`.
 pub static TYPE_DEF: ExiPyTypeDef = ExiPyTypeDef {
-    new_fn: constructor!("XMLReader"(0) => |_| State::default().into_object()),
+    new_fn: constructor!(
+        "XMLReader"["version", "known", "skip_missing"] => new
+    ),
+    new_kw_names: keywords!("version", "known", "skip_missing"),
     free_fn: Some(free::<XMLReaderState>),
     methods: METHODS.as_ptr(),
     ..ExiPyTypeDef::new(c"XMLReader", c"exi.sax.XMLReader", DOC)

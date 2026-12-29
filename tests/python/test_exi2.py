@@ -1,4 +1,4 @@
-"""EXI 2 streams, whose format is a draft, through exi.exi2."""
+"""EXI 2 streams, whose format is a draft, through exi.exi2 and exi.sax."""
 
 import gc
 import io
@@ -38,7 +38,7 @@ def written(*documents, schemas=(), by_digest=False, **options):
 
 
 def texts(stream, size=None, **options):
-    reader = exi2.StreamReader(**options)
+    reader = dom.DocumentStream(version="exi2", **options)
     found = []
     for i in range(0, len(stream), size or len(stream)):
         reader.feed(stream[i:i + (size or len(stream))])
@@ -72,11 +72,14 @@ def test_same_bytes_as_another_implementation(name):
 
 def test_xml11():
     stream = bytes.fromhex("9113070dc04098703080")
-    reader = exi2.StreamReader()
+    reader = dom.DocumentStream(version="exi2")
     reader.feed(stream)
     document = reader.read()
-    assert reader.xml11
+    assert document.xmlVersion == "1.1"
     assert document.documentElement.firstChild.data == "\b"
+    out = io.BytesIO()
+    exi2.StreamWriter(out).write(document)
+    assert out.getvalue() == stream
     out = io.BytesIO()
     exi2.StreamWriter(out).write(document, xml11=True)
     assert out.getvalue() == stream
@@ -104,13 +107,10 @@ def test_grammar_numbers():
     writer.write(dom.parseString(TEXT), grammar=1)
     writer.write(dom.parseString("<a/>"))
     writer.padding()
-    reader = exi2.StreamReader()
+    reader = dom.DocumentStream(version="exi2")
     reader.feed(out.getvalue())
-    assert reader.grammar is None
     assert reader.read().toxml() == TEXT
-    assert reader.grammar == 1
     assert reader.read().toxml() == "<a/>"
-    assert reader.grammar == 0
     for number in 3, -1, 2 ** 40:
         with pytest.raises((exi2.Exi2Error, ValueError)):
             writer.write(dom.parseString("<a/>"), grammar=number)
@@ -122,7 +122,7 @@ def test_known_schemas_as_xsd_or_exig():
     assert len(stream) < len(file)
     for known in [READING], (RECEIPTS, READING.encode()), [file]:
         assert texts(stream, known=known) == [TEXT]
-    with pytest.raises(exi2.Exi2Error, match="not known"):
+    with pytest.raises(dom.DOMException, match="not known"):
         texts(stream, known=[RECEIPTS])
 
 
@@ -134,7 +134,7 @@ def test_skip_missing():
     writer.write(dom.parseString("<a/>"))
     assert texts(out.getvalue(), skip_missing=True) == ["<a/>"]
     writer.write(dom.parseString(TEXT), grammar=1, streamed=True)
-    with pytest.raises(exi2.Exi2Error):
+    with pytest.raises(dom.DOMException):
         texts(out.getvalue(), skip_missing=True)
 
 
@@ -151,19 +151,19 @@ def test_embed():
 
 def test_documents_before_an_error_are_read():
     stream = written("<a/>", "<b/>")
-    reader = exi2.StreamReader()
+    reader = dom.DocumentStream(version="exi2")
     reader.feed(stream + b"\x7f")
     assert reader.read().toxml() == "<a/>"
     assert reader.read().toxml() == "<b/>"
     for _ in range(2):
-        with pytest.raises(exi2.Exi2Error):
+        with pytest.raises(dom.DOMException):
             reader.read()
 
 
 def test_every_cut_is_noticed():
     stream = written(TEXT, schemas=[READING], grammar=1)
     for end in range(len(stream)):
-        reader = exi2.StreamReader()
+        reader = dom.DocumentStream(version="exi2")
         reader.feed(stream[:end])
         reader.close()
         # Between items a stream may end.
@@ -171,12 +171,12 @@ def test_every_cut_is_noticed():
         if end in (1, items):
             assert reader.read() is None
         else:
-            with pytest.raises(exi2.Exi2Error):
+            with pytest.raises(dom.DOMException):
                 reader.read()
 
 
 def test_documents_outlive_the_reader():
-    reader = exi2.StreamReader()
+    reader = dom.DocumentStream(version="exi2")
     reader.feed(written("<a><b>1</b></a>", "<c>2</c>") + b"\x12\x03\x40")
     first = reader.read()
     assert reader.read().documentElement.firstChild.data == "2"
@@ -185,20 +185,6 @@ def test_documents_outlive_the_reader():
     gc.collect()
     first.documentElement.appendChild(first.createElement("d"))
     assert first.toxml() == "<a><b>1</b><d/></a>"
-
-
-def test_reader_arguments():
-    reader = exi2.StreamReader()
-    with pytest.raises(TypeError):
-        reader.feed("text")
-    reader.close()
-    with pytest.raises(ValueError):
-        reader.feed(b"\x91")
-    for known in "ab", 1, [1], [None]:
-        with pytest.raises(TypeError):
-            exi2.StreamReader(known=known)
-    with pytest.raises(exi2.Exi2Error):
-        exi2.StreamReader(known=[b"not a grammar"])
 
 
 def test_writer_arguments():
@@ -325,8 +311,7 @@ class Names(sax.ContentHandler):
 @pytest.mark.parametrize("size", [1, 1000])
 def test_incremental_parser(size):
     stream = written(TEXT, "<a><b/></a>", schemas=[READING], grammar=1)
-    parser = exi2.IncrementalParser()
-    assert isinstance(parser, sax.IncrementalParser)
+    parser = sax.IncrementalParser(version="exi2")
     # Closing it makes it ready for another stream.
     for _ in range(2):
         names = Names()
@@ -344,28 +329,83 @@ def test_incremental_parser(size):
 def test_incremental_parser_known_schemas():
     stream = written(TEXT, schemas=[READING], by_digest=True, grammar=1)
     for options, count in ({"known": [READING]}, 4), ({"skip_missing": 1}, 0):
-        parser = exi2.IncrementalParser(**options)
+        parser = sax.IncrementalParser(version="exi2", **options)
         names = Names()
         parser.setContentHandler(names)
         parser.feed(stream)
         parser.close()
         assert len(names.events) == count
     with pytest.raises(sax.SAXParseException):
-        exi2.IncrementalParser().feed(stream)
+        sax.IncrementalParser(version="exi2").feed(stream)
 
 
-@pytest.mark.parametrize("data", [b"<a/>", b"\x80\x40\x98\x40", b"\x91\x12"])
+@pytest.mark.parametrize("data", [b"", b"<a/>", b"\x80\x40\x98\x40", b"\x91\x12"])
 def test_incremental_parser_errors(data):
-    parser = exi2.IncrementalParser()
+    parser = sax.IncrementalParser(version="exi2")
     parser.setContentHandler(sax.ContentHandler())
     with pytest.raises(sax.SAXParseException):
         parser.feed(data)
         parser.close()
 
 
-def test_exi_1_modules_refuse_exi_2():
+def test_version_1_refuses_exi_2():
     stream = written("<a/>")
     with pytest.raises(dom.DOMException):
         dom.parseString(stream)
     with pytest.raises(sax.SAXException):
         sax.parseString(stream, sax.ContentHandler())
+    with pytest.raises(sax.SAXException):
+        sax.parseString(stream, sax.ContentHandler(), version="exi1")
+
+
+def sax_written(*documents, **options):
+    out = io.BytesIO()
+    generator = sax.EXIGenerator(out, version="exi2", **options)
+    for text in documents:
+        sax.parseString(text, generator)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("coding", CODINGS)
+def test_sax_generator_writes_what_the_stream_writer_does(coding):
+    assert sax_written() == written()
+    options = {"coding": coding, "preserve": ["pis"]}
+    documents = "<a><?t d?></a>", "<b/>"
+    assert sax_written(*documents, **options) == written(*documents, **options)
+    assert (sax_written(TEXT, TEXT, schema=READING, strict=True, coding=coding)
+            == written(TEXT, TEXT, schemas=[READING], grammar=1, strict=True,
+                       coding=coding))
+
+
+def test_sax_generator_after_an_error():
+    out = io.BytesIO()
+    generator = sax.EXIGenerator(out, schema=READING, strict=True, version="exi2")
+    sax.parseString(TEXT, generator)
+    good = out.getvalue()
+    for text in TEXT.replace("21", "warm"), TEXT:
+        with pytest.raises(sax.SAXException):
+            sax.parseString(text, generator)
+    assert out.getvalue() == good
+    assert texts(good) == [TEXT]
+
+
+def test_sax_generator_raises_what_the_file_does():
+    class Full(io.BytesIO):
+        def write(self, data):
+            raise OSError("disk full")
+
+    with pytest.raises(OSError, match="disk full"):
+        sax.EXIGenerator(Full(), version="exi2")
+    with pytest.raises(sax.SAXException):
+        sax.EXIGenerator(io.BytesIO(), schema="<no/>", version="exi2")
+
+
+def test_sax_schema_is_a_known_schema():
+    stream = written(TEXT, schemas=[READING], by_digest=True, grammar=1)
+    names = Names()
+    sax.parseString(stream, names, schema=READING, version="exi2")
+    parser = sax.make_parser(version="exi2")
+    parser.setContentHandler(names)
+    parser.setProperty(sax.property_schema, READING)
+    parser.parse(io.BytesIO(stream))
+    assert len(names.events) == 8

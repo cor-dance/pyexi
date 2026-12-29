@@ -147,6 +147,7 @@ struct ExiPyTypeDef {
     ExiPySetItemFn setitem_fn;
     ExiPyContainsFn eq_fn;
     ExiPyLenFn hash_fn;
+    ExiPyStrFn next_fn;
     const ExiPyMethodDef *methods;
     const ExiPyPropDef *props;
     const ExiPyTypeDef *base_type;

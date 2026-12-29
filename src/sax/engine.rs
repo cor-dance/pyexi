@@ -17,6 +17,7 @@ use exi::{
 };
 
 use crate::codec::{OwnGrammars, end_of, leftover, lexical};
+use crate::exi2::load_grammar_file;
 use crate::value::{ExiPyErr, ExiPyVal, PyError, PyResult};
 
 use super::Locator::{LocatorState, Place};
@@ -27,6 +28,7 @@ use super::scope::Scope;
 use super::tag::{
     PendingStartTag, TagName, XMLNS, attributes, attributes_ns, or_none,
 };
+use super::version::Version;
 
 /// The reader for the input, once its first bytes tell what it is.
 enum Input {
@@ -38,7 +40,7 @@ enum Input {
 }
 
 /// What to do after a call to [`ParserEngine::next`].
-enum Next {
+pub(crate) enum Next {
     Event(OwnedEvent),
     NeedInput,
     End,
@@ -60,7 +62,7 @@ fn place(at: Position) -> Place {
 }
 
 /// A reader with the strings and grammars it borrows.
-pub(super) struct ParserEngine {
+pub(crate) struct ParserEngine {
     // Before `grammars`, so it drops first.
     input: Input,
     grammars: Option<OwnGrammars>,
@@ -86,7 +88,7 @@ pub(super) struct ParserEngine {
 }
 
 impl ParserEngine {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             input: Input::Unknown(Vec::new()),
             grammars: None,
@@ -108,30 +110,37 @@ impl ParserEngine {
 
     /// Takes input until it can tell XML from EXI. Returns the bytes to
     /// feed, or `None` to wait for more.
-    fn start(
+    pub(crate) fn start(
         &mut self,
         data: &[u8],
         is_text: bool,
         eof: bool,
         schema: Option<&[u8]>,
-        exi2: Option<&StreamConfig>,
+        version: Option<Version>,
+        stream: &StreamConfig,
     ) -> exi::Result<Option<Vec<u8>>> {
         let Input::Unknown(head) = &mut self.input else {
             return Ok(Some(data.into()));
         };
         head.extend_from_slice(data);
-        if let Some(config) = exi2 {
-            let head = core::mem::take(head);
-            let reader = StreamReader::new(config.clone())?;
-            self.input = Input::Exi2(Box::new(reader));
-            return Ok(Some(head));
-        }
         let is_exi = match sniff(head) {
             Sniff::NeedMoreData if !eof => return Ok(None),
             Sniff::Exi { .. } => true,
             _ => false,
         };
         let head = core::mem::take(head);
+        if let Some(other) = version.filter(|v| v.is_exi() != is_exi) {
+            return Err(not_version(other));
+        }
+        if version == Some(Version::Exi2) {
+            let mut config = stream.clone();
+            if let Some(schema) = schema {
+                config = config.known(load_grammar_file(schema)?);
+            }
+            let reader = StreamReader::new(config)?;
+            self.input = Input::Exi2(Box::new(reader));
+            return Ok(Some(head));
+        }
         // XML text has no types that a schema could change here.
         let own = OwnGrammars::new(schema.filter(|_| is_exi))?;
         // SAFETY: `input` drops before `grammars`.
@@ -173,7 +182,7 @@ impl ParserEngine {
     }
 
     /// Feeds what fits and returns how much that was.
-    fn feed(&mut self, data: &[u8]) -> usize {
+    pub(crate) fn feed(&mut self, data: &[u8]) -> usize {
         let n = match &mut self.input {
             Input::Unknown(_) => 0,
             Input::Xml(reader) => reader.feed(data),
@@ -186,7 +195,7 @@ impl ParserEngine {
 
     /// Refuses input after the document, `rest` too. `XmlReader` does
     /// that itself.
-    fn check_end(&self, rest: &[u8]) -> exi::Result<()> {
+    pub(crate) fn check_end(&self, rest: &[u8]) -> exi::Result<()> {
         match self.end {
             Some(end) if self.fed + rest.len() as u64 > end => {
                 Err(leftover(end))
@@ -195,12 +204,39 @@ impl ParserEngine {
         }
     }
 
-    fn end_input(&mut self) {
+    pub(crate) fn end_input(&mut self) {
         match &mut self.input {
             Input::Unknown(_) => {}
             Input::Xml(reader) => reader.end_input(),
             Input::Exi(reader) => reader.end_input(),
             Input::Exi2(reader) => reader.end_input(),
+        }
+    }
+
+    /// True until the first bytes tell what the input is.
+    pub(crate) fn is_new(&self) -> bool {
+        matches!(self.input, Input::Unknown(_))
+    }
+
+    /// Whether the document that just ended is XML 1.1.
+    pub(crate) fn is_xml11(&self) -> bool {
+        match &self.input {
+            Input::Xml(reader) => reader.is_xml_1_1(),
+            Input::Exi2(reader) => reader.is_xml_1_1(),
+            Input::Unknown(_) | Input::Exi(_) => false,
+        }
+    }
+
+    /// False if this is XML of another version. The reader knows its
+    /// version from the second event on. An EXI reader checks its own.
+    fn has_version(&self, version: Version, event: &OwnedEvent) -> bool {
+        match &self.input {
+            Input::Xml(reader)
+                if !matches!(event, OwnedEvent::StartDocument) =>
+            {
+                reader.is_xml_1_1() == (version == Version::Xml11)
+            }
+            _ => true,
         }
     }
 
@@ -212,7 +248,10 @@ impl ParserEngine {
         }
     }
 
-    fn next(&mut self) -> exi::Result<Next> {
+    pub(crate) fn next(
+        &mut self,
+        version: Option<Version>,
+    ) -> exi::Result<Next> {
         let step = match &mut self.input {
             Input::Unknown(_) => return Ok(Next::NeedInput),
             Input::Xml(reader) => reader.next()?,
@@ -220,12 +259,36 @@ impl ParserEngine {
             Input::Exi2(reader) => reader.next()?,
         };
         // Owned, because a handler may use this reader.
-        Ok(match step {
-            Step::Event(event, _) => Next::Event(event.to_owned()),
-            Step::NeedInput => Next::NeedInput,
-            Step::End => Next::End,
-        })
+        let event = match step {
+            Step::Event(event, _) => event.to_owned(),
+            Step::NeedInput => return Ok(Next::NeedInput),
+            Step::End => return Ok(Next::End),
+        };
+        if let Some(other) = version.filter(|v| !self.has_version(*v, &event))
+        {
+            return Err(not_version(other));
+        }
+        if let (OwnedEvent::EndDocument, Input::Exi(reader)) =
+            (&event, &self.input)
+        {
+            self.end = Some(end_of(reader));
+        }
+        Ok(Next::Event(event))
     }
+}
+
+/// The error for input in another format than the only one to read.
+fn not_version(version: Version) -> exi::Error {
+    let msg = match version {
+        Version::Xml10 => "the input is not XML 1.0",
+        Version::Xml11 => "the input is not XML 1.1",
+        Version::Exi1 | Version::Exi2 => "the input is not EXI",
+    };
+    let kind = match version.is_exi() {
+        true => ErrorKind::Header,
+        false => ErrorKind::Xml,
+    };
+    exi::Error::new(kind, msg)
 }
 
 /// Why an event was not delivered.
@@ -319,12 +382,13 @@ impl<'a> Run<'a> {
         }
         let head;
         let mut data = data;
-        if matches!(engine.input, Input::Unknown(_)) {
+        if engine.is_new() {
             let schema = self.reader.schema.get();
             let given = engine.encoding.take();
             engine.encoding = given.or_else(|| self.reader.encoding.get());
-            let exi2 = self.reader.exi2.as_ref();
-            match engine.start(data, is_text, eof, schema.as_deref(), exi2) {
+            let (version, stream) = (self.reader.version, &self.reader.stream);
+            let schema = schema.as_deref();
+            match engine.start(data, is_text, eof, schema, version, stream) {
                 Ok(Some(bytes)) => head = bytes,
                 Ok(None) => return Ok(()),
                 Err(e) => return self.fatal_error(e),
@@ -354,7 +418,7 @@ impl<'a> Run<'a> {
             } else if eof {
                 engine.end_input();
             }
-            let event = match engine.next() {
+            let event = match engine.next(self.reader.version) {
                 Ok(Next::Event(event)) => event,
                 Ok(next) => {
                     let ended = matches!(next, Next::End);
@@ -371,11 +435,6 @@ impl<'a> Run<'a> {
                 }
                 Err(e) => return self.fatal_error(e),
             };
-            if let (OwnedEvent::EndDocument, Input::Exi(reader)) =
-                (&event, &engine.input)
-            {
-                engine.end = Some(end_of(reader));
-            }
             match self.dispatch(event) {
                 Err(Failed::Input(e)) => return self.fatal_error(e),
                 Err(Failed::Python(e)) => return Err(e),

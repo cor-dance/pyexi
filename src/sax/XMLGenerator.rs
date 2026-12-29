@@ -3,6 +3,7 @@ use alloc::string::String;
 use core::ffi::CStr;
 
 use exi::coding::Sink;
+use exi::{Error, ErrorKind};
 use exi::xml::{PrefixPolicy, XmlWriter, XmlWriterConfig};
 
 use crate::call::{free, ignore};
@@ -12,8 +13,9 @@ use crate::value::{ExiPyVal, PyError, PyResult};
 use super::ContentHandler;
 use super::generator::{Generator, PyOutSink, Shared};
 use super::host::{HostRef, get_stdout};
+use super::version::Version;
 
-static DOC: &CStr = cr#"XMLGenerator(out=None, encoding='iso-8859-1', short_empty_elements=False)
+static DOC: &CStr = cr#"XMLGenerator(out=None, encoding='iso-8859-1', short_empty_elements=False, version='xml1.0')
 
 SAX ContentHandler (and LexicalHandler) that writes XML events to a stream.
 A binary stream gets bytes in encoding, which may be any that Python knows. A
@@ -33,6 +35,14 @@ text stream gets str, and encoding is only declared.
 >>> exi.sax.parseString('<a>\u00e9 \u20ac</a>', exi.sax.XMLGenerator(out))
 >>> out.getvalue()
 b'<?xml version="1.0" encoding="iso-8859-1"?>\n<a>\xe9 &#8364;</a>'
+
+version='xml1.1' writes XML 1.1, which can hold control characters:
+
+>>> buf = io.StringIO()
+>>> g = exi.sax.XMLGenerator(buf, 'utf-8', version='xml1.1')
+>>> exi.sax.parseString('<?xml version="1.1"?><a>&#1;</a>', g)
+>>> buf.getvalue()
+'<?xml version="1.1" encoding="utf-8"?>\n<a>&#1;</a>'
 "#;
 
 static START_DOC_DOC: &CStr = c"startDocument()
@@ -206,9 +216,35 @@ Write an XML comment.
 struct State {
     generator: Shared,
     encoding: String,
+    version: Version,
 }
 
-fn new([out, encoding, short_empty_elements]: &[ExiPyVal; 3]) -> PyResult {
+/// Drops the declaration that `XmlWriter` puts before any XML 1.1. It
+/// always says UTF-8, and `startDocument()` writes one that is right.
+struct Undeclared {
+    out: PyOutSink,
+    /// What is still to be dropped.
+    declaration: &'static [u8],
+}
+
+impl Sink for Undeclared {
+    fn write(&mut self, octets: &[u8]) -> exi::Result<()> {
+        let n = octets.len().min(self.declaration.len());
+        let (dropped, left) = self.declaration.split_at(n);
+        if octets[..n] != *dropped {
+            let msg = "an unexpected XML declaration";
+            return Err(Error::new(ErrorKind::State, msg));
+        }
+        self.declaration = left;
+        self.out.write(&octets[n..])
+    }
+}
+
+fn new(
+    [out, encoding, short_empty_elements, version]: &[ExiPyVal; 4],
+) -> PyResult {
+    let version = Version::xml_arg(version)?;
+    let is_1_1 = version == Version::Xml11;
     let out = match out.given() {
         Some(out) => HostRef::from_val(out).ok_or(PyError::type_error(
             c"XMLGenerator() expected a writable file-like object",
@@ -222,15 +258,26 @@ fn new([out, encoding, short_empty_elements]: &[ExiPyVal; 3]) -> PyResult {
     // Checked, then ignored: empty elements are always written short.
     short_empty_elements.flag(c"short_empty_elements must be a bool")?;
     let out = PyOutSink::encoded(out, &encoding)?;
-    let config = XmlWriterConfig::new().prefixes(PrefixPolicy::FromEvents);
-    let writer = XmlWriter::new(out.clone(), config);
+    let config = XmlWriterConfig::new().prefixes(PrefixPolicy::FromEvents)
+        .xml_1_1(is_1_1);
+    let declaration: &[u8] = match is_1_1 {
+        true => b"<?xml version=\"1.1\" encoding=\"UTF-8\"?>",
+        false => b"",
+    };
+    let writer =
+        XmlWriter::new(Undeclared { out: out.clone(), declaration }, config);
     let generator = Shared::new(Generator::new(writer, out, None));
-    Ok(ExiPyVal::object(State { generator, encoding }, &TYPE_DEF))
+    Ok(ExiPyVal::object(State { generator, encoding, version }, &TYPE_DEF))
 }
 
 fn start_document(st: &State, _: &[ExiPyVal; 0]) -> PyResult<()> {
     let encoding = &st.encoding;
-    let decl = format!("<?xml version=\"1.0\" encoding=\"{encoding}\"?>\n");
+    let number = match st.version {
+        Version::Xml11 => "1.1",
+        _ => "1.0",
+    };
+    let decl =
+        format!("<?xml version=\"{number}\" encoding=\"{encoding}\"?>\n");
     st.generator.with(|g| {
         let written = g.out.write(decl.as_bytes());
         g.check(written)
@@ -275,9 +322,9 @@ static METHODS: &[ExiPyMethodDef] = methods! {
 /// Type descriptor for `exi.sax.XMLGenerator`.
 pub static TYPE_DEF: ExiPyTypeDef = ExiPyTypeDef {
     new_fn: constructor!(
-        "XMLGenerator"["out", "encoding", "short_empty_elements"] => new
+        "XMLGenerator"["out", "encoding", "short_empty_elements", "version"] => new
     ),
-    new_kw_names: keywords!("out", "encoding", "short_empty_elements"),
+    new_kw_names: keywords!("out", "encoding", "short_empty_elements", "version"),
     free_fn: Some(free::<State>),
     methods: METHODS.as_ptr(),
     base_type: &ContentHandler::TYPE_DEF,

@@ -6,7 +6,7 @@ use crate::value::{ExiPyVal, PyError, PyResult};
 
 use super::XMLReader::{self, XMLReaderState};
 
-static DOC: &CStr = c"IncrementalParser(bufsize=65536)
+static DOC: &CStr = c"IncrementalParser(bufsize=65536, version=None, known=(), skip_missing=False)
 
 Incremental XML and EXI parser that processes chunks fed via feed() and close().
 
@@ -25,7 +25,22 @@ Incremental XML and EXI parser that processes chunks fed via feed() and close().
 >>> ''.join(h.text)
 'hello'
 
-bufsize is ignored.
+bufsize is ignored. version, known and skip_missing are those of XMLReader. With
+version='exi2', the handler gets each document of an EXI 2 stream as it arrives:
+
+>>> import io
+>>> out = io.BytesIO()
+>>> generator = exi.sax.EXIGenerator(out, version='exi2')
+>>> exi.sax.parseString('<msg>one</msg>', generator)
+>>> exi.sax.parseString('<msg>two</msg>', generator)
+>>> p = exi.sax.IncrementalParser(version='exi2', known=[], skip_missing=False)
+>>> h = H()
+>>> p.setContentHandler(h)
+>>> for byte in out.getvalue():
+...     p.feed(bytes([byte]))
+>>> p.close()
+>>> h.text
+['one', 'two']
 ";
 
 static FEED_DOC: &CStr = c"feed(data)
@@ -61,11 +76,12 @@ Reset the parser so it can parse a new document.
 ";
 
 /// `bufsize` is checked, then ignored: input is parsed as it arrives.
-fn new([bufsize]: &[ExiPyVal; 1]) -> PyResult {
+fn new([bufsize, version, known, skip_missing]: &[ExiPyVal; 4]) -> PyResult {
     if let Some(bufsize) = bufsize.set() {
         bufsize.integer(c"bufsize must be an int")?;
     }
-    Ok(ExiPyVal::object(XMLReaderState::default(), &TYPE_DEF))
+    let state = XMLReaderState::from_args([version, known, skip_missing])?;
+    Ok(ExiPyVal::object(state, &TYPE_DEF))
 }
 
 fn feed(reader: &XMLReaderState, [data]: &[ExiPyVal; 1]) -> PyResult<()> {
@@ -83,8 +99,10 @@ static METHODS: &[ExiPyMethodDef] = methods! {
 
 /// Type descriptor for `exi.sax.IncrementalParser`.
 pub static TYPE_DEF: ExiPyTypeDef = ExiPyTypeDef {
-    new_fn: constructor!("IncrementalParser"["bufsize"] => new),
-    new_kw_names: keywords!("bufsize"),
+    new_fn: constructor!(
+        "IncrementalParser"["bufsize", "version", "known", "skip_missing"] => new
+    ),
+    new_kw_names: keywords!("bufsize", "version", "known", "skip_missing"),
     free_fn: Some(free::<XMLReaderState>),
     base_type: &XMLReader::TYPE_DEF,
     methods: METHODS.as_ptr(),

@@ -120,35 +120,70 @@ or parser reads one message, and more input than that is an error:
 [['21.5'], ['21.5']]
 ```
 
-### Many messages in one stream (draft)
+### Many messages in one stream
 
-EXI 2 has the framing and the schema in the stream itself. It is still a
-draft: `exi.exi2` will change with it, so use it to try EXI 2, and not for
-data that you keep. Both sides need the same version of this package.
+A `DocumentStream` writes documents to a binary file and reads them from it.
+With `version="exi2"` it holds any number of them, and it has the schema too,
+once:
 
 ```pycon
->>> from exi import exi2
 >>> wire = io.BytesIO()
->>> writer = exi2.StreamWriter(wire)
->>> number = writer.grammar(schema)
->>> writer.write(reading, grammar=number, strict=True)
->>> writer.write(reading, grammar=number, strict=True)
-```
-
-The reader takes input in pieces of any size. `read()` returns `None` when
-it needs more:
-
-```pycon
->>> reader = exi2.StreamReader()
->>> reader.feed(wire.getvalue())
->>> [document.toxml() == text for document in iter(reader.read, None)]
+>>> stream = dom.DocumentStream(wire, version='exi2')
+>>> stream.write(reading, schema=schema, strict=True)
+>>> stream.write(reading, schema=schema, strict=True)
+>>> _ = wire.seek(0)
+>>> stream = dom.DocumentStream(wire, version='exi2')
+>>> [document.toxml() == text for document in stream]
 [True, True]
 ```
 
-`writer.grammar(schema, by_digest=True)` sends 32 bytes in place of the
-schema, for a reader made with `StreamReader(known=[schema])`. For documents
-too large for memory, `writer.generator()` and `exi2.IncrementalParser` do
-the same with SAX events.
+EXI 2 is still a draft, which will change. Use it to try EXI 2, and not for data
+that you keep. Both sides need the same version of this package.
+
+Both sides can make the stream with `known=[schema]`. It then has 32 bytes in
+place of the schema. Without a file, the stream takes input in pieces of any
+size, and `read()` returns `None` when it needs more:
+
+```pycon
+>>> stream = dom.DocumentStream(version='exi2')
+>>> stream.feed(wire.getvalue()[:10])
+>>> stream.read() is None
+True
+>>> stream.feed(wire.getvalue()[10:])
+>>> stream.read().toxml() == text
+True
+```
+
+The same code works with the other versions, but their streams hold only one
+document. For documents too large for memory, use SAX.
+
+`exi.sax` reads and writes EXI 2 with `version="exi2"`. One generator writes any
+number of documents, and the parser calls `startDocument()` and
+`endDocument()` for each:
+
+```pycon
+>>> from exi import sax
+>>> wire = io.BytesIO()
+>>> generator = sax.EXIGenerator(wire, schema=schema, version='exi2')
+>>> sax.parseString(text, generator)
+>>> sax.parseString(text, generator)
+>>> class Count(sax.ContentHandler):
+...     documents = 0
+...     def endDocument(self):
+...         self.documents += 1
+>>> count = Count()
+>>> parser = sax.IncrementalParser(version='exi2')
+>>> parser.setContentHandler(count)
+>>> parser.feed(wire.getvalue())
+>>> parser.close()
+>>> count.documents
+2
+```
+
+`version` names the only format to read or write: `xml1.0`, `xml1.1`, `exi1` or
+`exi2`. Without it a parser takes XML or EXI 1.0, and `EXIGenerator` writes
+EXI 1.0. EXI 2 will be the default once it is final, so code that must stay with
+one version should name it.
 
 ## Make a report
 

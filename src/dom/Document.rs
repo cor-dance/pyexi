@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::ffi::CStr;
 
 use exi::dom::{Document as ExiDocument, NodeId, NodeKind};
-use exi::{Writer, WriterConfig};
+use exi::{Options, Writer, WriterConfig};
 
 use crate::codec::{load_grammar_set, options_args, schema_arg};
 use crate::ffi::{ExiPyMethodDef, ExiPyPropDef, ExiPyTypeDef};
@@ -13,8 +13,8 @@ use crate::value::{ExiPyVal, PyError, PyResult};
 
 use super::Element::{get_elements_by_tag_name, get_elements_by_tag_name_ns};
 use super::children::clone_node;
-use super::inner::{DomDocInner, DomNodeHandle, make_exi_name};
-use super::{DOMImplementation, Node};
+use super::inner::{DomDocInner, DomNodeHandle, dom_err, make_exi_name};
+use super::{DOMException, DOMImplementation, Node};
 
 static DOC: &CStr = c"Document()
 
@@ -326,13 +326,23 @@ fn toexi(
     [schema, strict, coding, preserve]: &[ExiPyVal; 4],
 ) -> PyResult {
     let options = options_args([strict, coding, preserve])?;
-    let set = load_grammar_set(schema_arg(schema)?)?;
+    let octets = encode(h, schema_arg(schema)?, options)?;
+    Ok(ExiPyVal::bytes(octets))
+}
+
+/// The document as EXI 1.0.
+pub(super) fn encode(
+    h: &DomNodeHandle,
+    schema: Option<&[u8]>,
+    options: Options,
+) -> exi::Result<Vec<u8>> {
+    let set = load_grammar_set(schema)?;
     let doc = h.tree();
     let grammars = set.attach(doc.strings())?;
     let config = WriterConfig::new(options, &grammars);
     let mut w = Writer::new(Vec::new(), config)?;
     doc.write(&mut w)?;
-    Ok(ExiPyVal::bytes(w.into_sink()))
+    Ok(w.into_sink())
 }
 
 fn doctype(h: &DomNodeHandle) -> Option<ExiPyVal> {
@@ -347,6 +357,19 @@ fn document_uri(h: &DomNodeHandle) -> Option<String> {
 
 fn set_document_uri(h: &DomNodeHandle, uri: &ExiPyVal) -> PyResult<()> {
     h.tree_mut().set_url(uri.text(c"documentURI must be str")?);
+    Ok(())
+}
+
+fn set_xml_version(h: &DomNodeHandle, version: &ExiPyVal) -> PyResult<()> {
+    let xml11 = match version.text(c"xmlVersion must be str")? {
+        "1.0" => false,
+        "1.1" => true,
+        _ => {
+            let msg = "xmlVersion must be '1.0' or '1.1'";
+            return Err(dom_err(&DOMException::NotSupportedErr::TYPE_DEF, msg));
+        }
+    };
+    h.doc.borrow_mut().xml11 = xml11;
     Ok(())
 }
 
@@ -395,6 +418,23 @@ True
 ['urn:a']
 ";
 
+static XML_VERSION_PROP_DOC: &CStr = cr#"The version of XML, '1.0' or '1.1'. toxml() writes it, and XML 1.1 can hold
+control characters.
+
+>>> import exi.dom
+>>> doc = exi.dom.parseString('<?xml version="1.1"?><a>&#1;</a>')
+>>> doc.xmlVersion
+'1.1'
+>>> doc.toxml()
+'<?xml version="1.1" ?><a>&#1;</a>'
+>>> doc = exi.dom.parseString('<a/>')
+>>> doc.xmlVersion
+'1.0'
+>>> doc.xmlVersion = '1.1'
+>>> doc.toxml()
+'<?xml version="1.1" ?><a/>'
+"#;
+
 static IMPLEMENTATION_PROP_DOC: &CStr = c"The DOMImplementation object for this document.
 
 >>> import exi.dom
@@ -408,6 +448,10 @@ static PROPS: &[ExiPyPropDef] = props! {
     "doctype" => [doctype], DOCTYPE_PROP_DOC;
     "documentURI" => [document_uri, set_document_uri],
         DOCUMENT_URI_PROP_DOC;
+    "xmlVersion" => [
+        |h: &DomNodeHandle| if h.is_xml11() { "1.1" } else { "1.0" },
+        set_xml_version
+    ], XML_VERSION_PROP_DOC;
     "implementation" => [|()| DOMImplementation::implementation()],
         IMPLEMENTATION_PROP_DOC;
 };
