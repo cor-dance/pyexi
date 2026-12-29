@@ -23,7 +23,7 @@ use super::tag::XMLNS;
 
 /// Writes to a Python file object.
 #[derive(Clone)]
-pub(super) struct PyOutSink {
+pub(crate) struct PyOutSink {
     out: HostRef,
     is_text: bool,
     /// For XML in `bytes`. EXI and UTF-8 need none.
@@ -33,7 +33,7 @@ pub(super) struct PyOutSink {
 }
 
 impl PyOutSink {
-    pub(super) fn new(out: HostRef) -> Self {
+    pub(crate) fn new(out: HostRef) -> Self {
         let is_text = has_attr(out.as_ptr(), c"newlines");
         Self { out, is_text, encoder: None, raised: Rc::default() }
     }
@@ -48,8 +48,13 @@ impl PyOutSink {
         Ok(Self { encoder, ..out })
     }
 
-    pub(super) fn is_text(&self) -> bool {
+    pub(crate) fn is_text(&self) -> bool {
         self.is_text
+    }
+
+    /// What `write()` raised, if that is why an event failed.
+    pub(crate) fn take_raised(&self) -> Option<PyError> {
+        self.raised.take()
     }
 }
 
@@ -112,7 +117,7 @@ impl Sink for PyOutSink {
 }
 
 /// The state of a generator.
-pub(super) struct Generator {
+pub(crate) struct Generator {
     // Before `_keep`, so it drops first.
     sink: Box<dyn EventSink>,
     /// The same file as the sink's.
@@ -125,10 +130,10 @@ pub(super) struct Generator {
 }
 
 /// A generator as Python holds it.
-pub(super) struct Shared(RefCell<Generator>);
+pub(crate) struct Shared(RefCell<Generator>);
 
 impl Shared {
-    pub(super) fn new(generator: Generator) -> Self {
+    pub(crate) fn new(generator: Generator) -> Self {
         Self(RefCell::new(generator))
     }
 
@@ -148,7 +153,7 @@ impl Shared {
 type Attribute = [String; 3];
 
 impl Generator {
-    pub(super) fn new(
+    pub(crate) fn new(
         sink: impl EventSink + 'static,
         out: PyOutSink,
         keep: Option<Box<dyn core::any::Any>>,
@@ -161,7 +166,7 @@ impl Generator {
     /// Raises what `write()` raised, or a `SAXException` that says what
     /// libexi refused.
     pub(super) fn check(&self, result: exi::Result<()>) -> PyResult<()> {
-        result.map_err(|e| match self.out.raised.take() {
+        result.map_err(|e| match self.out.take_raised() {
             Some(raised) => raised,
             None => SAXException::error(&e),
         })

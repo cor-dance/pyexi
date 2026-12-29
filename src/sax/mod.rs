@@ -20,7 +20,7 @@ classes! {
 }
 mod engine;
 mod escape;
-mod generator;
+pub mod generator;
 pub mod host;
 mod scope;
 mod tag;

@@ -72,16 +72,21 @@ pub fn coding_arg(coding: &ExiPyVal) -> PyResult<Coding> {
 }
 
 /// Reads the `strict`, `coding` and `preserve` arguments.
-pub fn options_args(
+pub fn options_args(args: [&ExiPyVal; 3]) -> PyResult<Options> {
+    Ok(build_options(args)??)
+}
+
+/// As [`options_args`], for a caller with an exception of its own.
+pub fn build_options(
     [strict, coding, preserve]: [&ExiPyVal; 3],
-) -> PyResult<Options> {
+) -> PyResult<exi::Result<Options>> {
     let strict = strict.flag(c"strict must be bool")?;
     let coding = coding_arg(coding)?;
     let options = Options::builder()
         .coding(coding)
         .strict(strict)
         .preserve(preserve_arg(preserve)?);
-    Ok(options.build()?)
+    Ok(options.build())
 }
 
 fn preserve_arg(names: &ExiPyVal) -> PyResult<Preserve> {

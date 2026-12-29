@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 import exi
-from exi import dom, json, sax, xpath, xquery, xslt
+from exi import dom, exi2, json, sax, xpath, xquery, xslt
 
 
 PARSER = doctest.DocTestParser()
@@ -15,7 +15,7 @@ PARSER = doctest.DocTestParser()
 
 def docstrings():
     yield "exi", exi.__doc__
-    for module in (dom, json, sax, xpath, xquery, xslt):
+    for module in (dom, exi2, json, sax, xpath, xquery, xslt):
         yield module.__name__, module.__doc__
         for name, value in vars(module).items():
             if name.startswith("__") or isinstance(value, (int, str)):
@@ -100,7 +100,7 @@ OPERATORS = {
 }
 
 
-@pytest.mark.parametrize("module", [dom, json, sax, xpath, xquery, xslt])
+@pytest.mark.parametrize("module", [dom, exi2, json, sax, xpath, xquery, xslt])
 def test_operators_are_used_in_the_class_examples(module):
     unused = []
     for name, value in vars(module).items():

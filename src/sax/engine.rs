@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 use core::ffi::CStr;
 
+use exi::exi2::{StreamConfig, StreamReader};
 use exi::header::{Sniff, sniff};
 use exi::xml::{XmlConfig, XmlReader};
 use exi::{
@@ -32,6 +33,8 @@ enum Input {
     Unknown(Vec<u8>),
     Xml(Box<XmlReader<'static, 4096>>),
     Exi(Box<Reader<'static, 4096>>),
+    /// Documents one after another, with their own grammars.
+    Exi2(Box<StreamReader>),
 }
 
 /// What to do after a call to [`ParserEngine::next`].
@@ -100,7 +103,7 @@ impl ParserEngine {
     }
 
     fn is_exi(&self) -> bool {
-        matches!(self.input, Input::Exi(_))
+        matches!(self.input, Input::Exi(_) | Input::Exi2(_))
     }
 
     /// Takes input until it can tell XML from EXI. Returns the bytes to
@@ -111,11 +114,18 @@ impl ParserEngine {
         is_text: bool,
         eof: bool,
         schema: Option<&[u8]>,
+        exi2: Option<&StreamConfig>,
     ) -> exi::Result<Option<Vec<u8>>> {
         let Input::Unknown(head) = &mut self.input else {
             return Ok(Some(data.into()));
         };
         head.extend_from_slice(data);
+        if let Some(config) = exi2 {
+            let head = core::mem::take(head);
+            let reader = StreamReader::new(config.clone())?;
+            self.input = Input::Exi2(Box::new(reader));
+            return Ok(Some(head));
+        }
         let is_exi = match sniff(head) {
             Sniff::NeedMoreData if !eof => return Ok(None),
             Sniff::Exi { .. } => true,
@@ -168,6 +178,7 @@ impl ParserEngine {
             Input::Unknown(_) => 0,
             Input::Xml(reader) => reader.feed(data),
             Input::Exi(reader) => reader.feed(data),
+            Input::Exi2(reader) => reader.feed(data),
         };
         self.fed += n as u64;
         n
@@ -189,6 +200,7 @@ impl ParserEngine {
             Input::Unknown(_) => {}
             Input::Xml(reader) => reader.end_input(),
             Input::Exi(reader) => reader.end_input(),
+            Input::Exi2(reader) => reader.end_input(),
         }
     }
 
@@ -205,6 +217,7 @@ impl ParserEngine {
             Input::Unknown(_) => return Ok(Next::NeedInput),
             Input::Xml(reader) => reader.next()?,
             Input::Exi(reader) => reader.next()?,
+            Input::Exi2(reader) => reader.next()?,
         };
         // Owned, because a handler may use this reader.
         Ok(match step {
@@ -310,7 +323,8 @@ impl<'a> Run<'a> {
             let schema = self.reader.schema.get();
             let given = engine.encoding.take();
             engine.encoding = given.or_else(|| self.reader.encoding.get());
-            match engine.start(data, is_text, eof, schema.as_deref()) {
+            let exi2 = self.reader.exi2.as_ref();
+            match engine.start(data, is_text, eof, schema.as_deref(), exi2) {
                 Ok(Some(bytes)) => head = bytes,
                 Ok(None) => return Ok(()),
                 Err(e) => return self.fatal_error(e),

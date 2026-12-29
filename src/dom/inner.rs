@@ -10,9 +10,9 @@ use core::cell::{Ref, RefCell, RefMut};
 use core::ffi::CStr;
 use core::mem::ManuallyDrop;
 
-use exi::dom::{Document as ExiDocument, NodeId, NodeKind};
+use exi::dom::{Document as ExiDocument, DocumentBuilder, NodeId, NodeKind};
 use exi::strings::{GlobalConfig, GlobalStrings};
-use exi::{ErrorKind, Name};
+use exi::{ErrorKind, Event, EventSink, Name};
 
 use crate::ffi::ExiPyTypeDef;
 use crate::sax::host::{HostRef, new_exception, raise_obj};
@@ -44,22 +44,25 @@ impl DomDocInner {
         let strings = Box::into_raw(Box::new(strings));
         // `doc` drops before `strings`, here and in `drop`.
         match build(unsafe { &*strings }) {
-            Ok(doc) => {
-                let node = doc.document_node();
-                let doc = ManuallyDrop::new(doc);
-                let inner = Self {
-                    strings,
-                    doc,
-                    fragments: Vec::new(),
-                    ids: BTreeSet::new(),
-                };
-                Ok(DomNodeHandle { doc: Rc::new(RefCell::new(inner)), node })
-            }
+            Ok(doc) => Ok(Self::own(strings, doc)),
             Err(e) => {
                 drop(unsafe { Box::from_raw(strings) });
                 Err(e)
             }
         }
+    }
+
+    /// The handle on the document node of `doc`, which borrows
+    /// `strings`. That is from `Box::into_raw`.
+    fn own(
+        strings: *mut GlobalStrings,
+        doc: ExiDocument<'static>,
+    ) -> DomNodeHandle {
+        let node = doc.document_node();
+        let doc = ManuallyDrop::new(doc);
+        let (fragments, ids) = (Vec::new(), BTreeSet::new());
+        let inner = Self { strings, doc, fragments, ids };
+        DomNodeHandle { doc: Rc::new(RefCell::new(inner)), node }
     }
 
     /// An empty document, or `MemoryError(msg)`.
@@ -81,6 +84,42 @@ impl Drop for DomDocInner {
             ManuallyDrop::drop(&mut self.doc);
             drop(Box::from_raw(self.strings));
         }
+    }
+}
+
+/// A document whose events come over several calls.
+pub struct OpenDocument {
+    /// `None` once `finish` has taken it.
+    tree: Option<DocumentBuilder<'static>>,
+    strings: *mut GlobalStrings,
+}
+
+impl OpenDocument {
+    pub fn new() -> exi::Result<Self> {
+        let strings = GlobalStrings::new(GlobalConfig::new())?;
+        let strings = Box::into_raw(Box::new(strings));
+        // SAFETY: `drop` frees the tree before the strings.
+        let tree = Some(DocumentBuilder::new(unsafe { &*strings }));
+        Ok(Self { tree, strings })
+    }
+
+    pub fn event(&mut self, event: &Event<'_>) -> exi::Result<()> {
+        self.tree.as_mut().map_or(Ok(()), |tree| tree.event(event))
+    }
+
+    pub fn finish(mut self) -> exi::Result<DomNodeHandle> {
+        let tree = self.tree.take().expect("only `finish` takes it");
+        let doc = tree.finish()?;
+        // The document frees the strings now.
+        let this = ManuallyDrop::new(self);
+        Ok(DomDocInner::own(this.strings, doc))
+    }
+}
+
+impl Drop for OpenDocument {
+    fn drop(&mut self) {
+        self.tree = None;
+        drop(unsafe { Box::from_raw(self.strings) });
     }
 }
 

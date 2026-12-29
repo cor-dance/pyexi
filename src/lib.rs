@@ -8,6 +8,7 @@ mod tables;
 mod call;
 mod codec;
 mod dom;
+mod exi2;
 mod ffi;
 mod json;
 mod query;
@@ -68,6 +69,8 @@ static SUBMODULES: &[ExiPyModulePtr] = &[
     ExiPyModulePtr(&xpath::MODULE),
     ExiPyModulePtr(&xquery::MODULE),
     ExiPyModulePtr(&xslt::MODULE),
+    // After `sax`, for the base of its parser.
+    ExiPyModulePtr(&exi2::MODULE),
     ExiPyModulePtr::NULL,
 ];
 

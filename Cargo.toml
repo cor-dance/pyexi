@@ -13,7 +13,7 @@ repository = "https://github.com/cor-dance/pyexi"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-exi = { version = "0.6.0", default-features = false, features = ["std", "dom", "xml", "xsd", "exig", "bit-packed", "compression", "json"] }
+exi = { version = "0.6.0", default-features = false, features = ["std", "dom", "xml", "xsd", "exig", "bit-packed", "compression", "json", "exi2"] }
 # Its documents are those of `exi` above: both crates must use one version.
 exege = { version = "0.6.0", default-features = false, features = ["std", "xml", "xslt", "xquery"] }
 # Room for queries that recurse, on the thread that Python calls from.

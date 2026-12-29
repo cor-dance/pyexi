@@ -3,6 +3,8 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 use core::ffi::CStr;
 
+use exi::exi2::StreamConfig;
+
 use crate::call::{free, ignore};
 use crate::codec::schema_arg;
 use crate::ffi::{ExiPyMethodDef, ExiPyTypeDef};
@@ -226,6 +228,8 @@ pub struct XMLReaderState {
     pub schema: Setting<Option<Vec<u8>>>,
     pub system_id: Setting<Option<String>>,
     pub public_id: Setting<Option<String>>,
+    /// Set for `exi.exi2.IncrementalParser`, which reads EXI 2 alone.
+    pub exi2: Option<StreamConfig>,
     /// The document so far, between two calls of `feed()`.
     pub(super) engine: Cell<Option<ParserEngine>>,
     pub(super) running: Cell<bool>,

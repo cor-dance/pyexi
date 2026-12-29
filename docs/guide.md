@@ -120,6 +120,36 @@ or parser reads one message, and more input than that is an error:
 [['21.5'], ['21.5']]
 ```
 
+### Many messages in one stream (draft)
+
+EXI 2 has the framing and the schema in the stream itself. It is still a
+draft: `exi.exi2` will change with it, so use it to try EXI 2, and not for
+data that you keep. Both sides need the same version of this package.
+
+```pycon
+>>> from exi import exi2
+>>> wire = io.BytesIO()
+>>> writer = exi2.StreamWriter(wire)
+>>> number = writer.grammar(schema)
+>>> writer.write(reading, grammar=number, strict=True)
+>>> writer.write(reading, grammar=number, strict=True)
+```
+
+The reader takes input in pieces of any size. `read()` returns `None` when
+it needs more:
+
+```pycon
+>>> reader = exi2.StreamReader()
+>>> reader.feed(wire.getvalue())
+>>> [document.toxml() == text for document in iter(reader.read, None)]
+[True, True]
+```
+
+`writer.grammar(schema, by_digest=True)` sends 32 bytes in place of the
+schema, for a reader made with `StreamReader(known=[schema])`. For documents
+too large for memory, `writer.generator()` and `exi2.IncrementalParser` do
+the same with SAX events.
+
 ## Make a report
 
 XQuery groups, joins and sorts. Maps come back as dicts:
